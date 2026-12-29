@@ -1,0 +1,133 @@
+openapi: 3.1.0
+info:
+  title: Pal Console 站点只读 API
+  version: 0.3.1-rc.2
+  description: 仅在显式启用后可用。调用方仅能读取已授权站点的指定汇总，不能发放或访问管理动作。
+servers:
+  - url: ./
+    description: 请替换为包含可选反代前缀的面板外部基址
+security:
+  - readToken: []
+paths:
+  /v1/servers/{id}/status:
+    get:
+      operationId: getStatus
+      summary: 查询站点状态
+      description: 需要 status 授权。stale 为 true 时，不要把缺失的在线人数当成零。
+      parameters:
+        - $ref: '#/components/parameters/Site'
+      responses:
+        '200':
+          description: 站点状态或过期标记
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimit'
+        '503':
+          $ref: '#/components/responses/Storage'
+  /v1/servers/{id}/metrics:
+    get:
+      operationId: getMetrics
+      summary: 查询时段内的聚合指标
+      description: 需要 metrics 授权。按有效采样点算术平均，最多取最近 6000 个样本。
+      parameters:
+        - $ref: '#/components/parameters/Site'
+        - in: query
+          name: minutes
+          description: 时间窗口，单位为分钟
+          schema:
+            type: integer
+            default: 60
+            minimum: 1
+            maximum: 1440
+      responses:
+        '200':
+          description: 时段汇总，无样本时不返回平均值与峰值
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Metrics'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimit'
+        '503':
+          $ref: '#/components/responses/Storage'
+components:
+  securitySchemes:
+    readToken:
+      type: http
+      scheme: bearer
+      description: 面板签发的短期只读凭据，按站点、世界和接口授权
+  parameters:
+    Site:
+      in: path
+      name: id
+      required: true
+      description: 面板站点标识
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{24}$'
+  responses:
+    Unauthorized:
+      description: 缺少凭据、已经撤销或过期
+    Forbidden:
+      description: 站点、来源、范围或世界不符
+    Unavailable:
+      description: 接口未启用或不存在
+    RateLimit:
+      description: 达到每枚令牌每分钟 60 次的限制，或来源请求过多
+    Storage:
+      description: 审计或读取暂不可用
+  schemas:
+    Status:
+      type: object
+      additionalProperties: false
+      required: [at, stale]
+      properties:
+        at:
+          type: integer
+          format: int64
+          description: Unix 秒，无有效采样时为 0
+        stale:
+          type: boolean
+        name:
+          type: string
+        online:
+          type: [integer, 'null']
+        capacity:
+          type: [integer, 'null']
+        fps:
+          type: [number, 'null']
+    Metrics:
+      type: object
+      additionalProperties: false
+      required: [at, stale, minutes, samples]
+      properties:
+        at:
+          type: integer
+          format: int64
+        stale:
+          type: boolean
+        minutes:
+          type: integer
+        samples:
+          type: integer
+        averageOnline:
+          type: number
+        averageFPS:
+          type: number
+        peakOnline:
+          type: integer

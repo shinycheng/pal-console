@@ -1,0 +1,30 @@
+services:
+  pal-console:
+    image: pal-console:0.3.1-rc.2
+    restart: unless-stopped
+    stop_grace_period: 35s
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PANEL_PORT:-18080}:8080/tcp"
+    environment:
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://127.0.0.1:18080}"
+      PANEL_TRANSPORT: "${PANEL_TRANSPORT:-http}"
+      ALLOW_PUBLIC_HTTP: "${ALLOW_PUBLIC_HTTP:-false}"
+      CLIENT_CIDRS: "${CLIENT_CIDRS:-}"
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
+      ENABLE_READ_API: "${ENABLE_READ_API:-false}"
+      SIMULATION_ONLY: "${SIMULATION_ONLY:-false}"
+      PANEL_TLS_CERT: "/data/cert.pem"
+      PANEL_TLS_KEY: "/data/key.pem"
+    volumes:
+      - "${PANEL_DIRECTORY:-./panel-data}:/data"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 384m
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "3"

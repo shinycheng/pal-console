@@ -1,0 +1,7 @@
+# Optional. Use a dedicated subnet that does not overlap Docker, VPN or host routes.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: "${PANEL_NETWORK_CIDR:?Set an unused panel subnet}"
+          gateway: "${PANEL_GATEWAY:?Set a fixed panel gateway}"

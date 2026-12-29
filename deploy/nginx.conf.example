@@ -1,0 +1,17 @@
+# Within the existing server {} that terminates HTTPS.
+# Set PUBLIC_BASE_URL=https://panel.example.org/pal/ and PANEL_TRANSPORT=proxy.
+# Register only the actual last proxy hop in TRUSTED_PROXIES.
+location = /pal { return 308 /pal/; }
+location /pal/ {
+    proxy_pass http://127.0.0.1:18080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 180s;
+    proxy_next_upstream off;
+    client_max_body_size 192k;
+}

@@ -1,0 +1,5 @@
+# Optional on Linux only when CPU CFS quotas and the PIDs controller are available.
+services:
+  pal-console:
+    cpus: 1.5
+    pids_limit: 96

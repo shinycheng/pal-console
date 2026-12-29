@@ -1,0 +1,9 @@
+services:
+  pal-console:
+    networks:
+      - default
+      - game
+networks:
+  game:
+    external: true
+    name: ${GAME_NETWORK:-palworld_default}

@@ -1,0 +1,7 @@
+Pal Console · 帕鲁管理台
+This independent project is not affiliated with Pocketpair, PalDefender or PST.
+The reduced and reorganized Chinese catalog (identifiers, names and aliases)
+is derived from items.json, pal.json and skill.json in zaigie/palworld-server-tool
+at f45a48ef25ce08a5311a27e55b17062ba0bb4362, Copyright 2024 zaigie.
+Apache-2.0. See licenses/PST-Apache-2.0.txt and licenses/PST-NOTICE.txt.
+No game binary, extracted game artwork, save parser or PST agent is distributed.
