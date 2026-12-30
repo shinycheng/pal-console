@@ -2,6 +2,16 @@
 
 ## 启动自检
 
+使用 [README 的 Docker 命令](../README.md#install) 启动时，在面板主机运行以下命令。如果改过容器名，请替换 `pal-console`。
+
+```sh
+docker ps -a --filter name=pal-console
+docker logs --tail=30 pal-console
+docker exec pal-console /pal-console health
+```
+
+使用 Compose 项目时，在项目目录运行下列命令。
+
 ```sh
 docker compose config --quiet
 docker compose ps
@@ -32,6 +42,8 @@ docker compose logs --tail=30 pal-console
 
 若服主本人没有可用验证器和恢复码，仅在已获授权的面板主机终端执行以下命令。**这会停用服主旧登录并撤销会话**，请保留主机访问能力直至完成绑定。不会改变游戏密码。
 
+使用首页 Docker 命令启动的容器，执行 `docker exec pal-console /pal-console reset-owner --confirm`。使用 Compose 的实例，在面板项目目录执行下面的命令。只执行与你的安装方式对应的一条。
+
 ```sh
 docker compose exec -T pal-console /pal-console reset-owner --confirm
 ```
@@ -48,7 +60,9 @@ docker compose exec -T pal-console /pal-console reset-owner --confirm
 
 ## 升级或移除
 
-在面板自己的 Compose 目录操作。先核对 `docker compose config --services` 仅列出 `pal-console`。完成未决核实和计划暂停，再导入已验证的新镜像，更新相应标签，然后重建面板。群晖可通过独立项目进行同等操作。
+**Docker 命令安装**的面板使用命名卷 `pal-console-data`。先核对挂载的卷名，暂停计划并处理未决操作。升级时正常停止并移除旧面板容器，导入新版本镜像，再用相同的网络、地址和原卷名启动新容器。保留命名卷，切勿删除或对它做清理。只卸载时无需启动新容器，记得撤回外部入口及游戏侧专用令牌。
+
+**Compose 项目**请在面板自己的 Compose 目录操作。先核对 `docker compose config --services` 仅列出 `pal-console`。完成未决核实和计划暂停，再导入已验证的新镜像，更新相应标签，然后重建面板。群晖可通过独立项目进行同等操作。
 
 ```sh
 docker compose up -d --force-recreate --no-build --pull never

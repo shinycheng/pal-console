@@ -6,6 +6,43 @@
 
 本轮验证平台为 Linux amd64 上的 Synology Container Manager（Docker 24.0.2，Compose 2.20.1）和 Ubuntu 22.04（Docker 29.8.1，Compose 5.5.1）。两端均使用同一应用镜像与容器端口 8080。已有服务端口可直接绕开，修改左侧宿主端口及浏览器完整地址即可。
 
+<a id="docker-network"></a>
+## 首页 Docker 命令里的网络和地址怎么填
+
+### 同一台机器
+
+在面板主机执行以下命令，找到游戏服那一行。
+
+```sh
+docker ps --format 'table {{.Names}}\t{{.Networks}}'
+```
+
+- `NETWORKS` 下的游戏专用网络名用在 [Docker 启动命令](../README.md#install) 的 `--network` 后，例如 `palworld_default`。多个网络选一个可访问两个 REST 接口的专用网络。
+- `NAMES` 下的游戏容器名用在[网页的两个地址](../README.md#binding)里，例如 `palworld-server`。容器名解析需要用户自建的 Docker 网络，Compose 创建的默认项目网络也可以用。
+- `-p` 左侧的 IP 是面板主机拥有的内网地址。`18080` 端口被占用时，同步改端口映射、`PUBLIC_BASE_URL` 和浏览器地址，容器内端口保留 `8080`。
+- 如果游戏在裸机、`host` 模式或另一台服务器上，省略 `--network palworld_default` 这一整行。网页的两个地址填面板容器能访问的私网地址或受保护的网关。不要用面板容器的 `127.0.0.1`。详见[插件监听说明](paldefender.md#listen)。
+
+### VPS 或远程浏览器
+
+若主机允许 SSH 转发，个人使用可绑定 `127.0.0.1`，用 SSH 隧道访问。在首页启动命令把两处内网 IP 都改成 `127.0.0.1`，然后在个人电脑运行以下命令。将 `user@server.example.org` 换为你自己的 SSH 登录目标。连接保持期间浏览器打开 `http://127.0.0.1:18080/`。
+
+```sh
+ssh -N -L 127.0.0.1:18080:127.0.0.1:18080 user@server.example.org
+```
+
+需要直接从公网访问时，优先选 [HTTPS](#https-直连) 或[已有反代](#已有-https-反代)。也支持[公网 HTTP](#vps-公网-http)，明文会暴露密码和会话。仅使用 `docker run` 时，将首页命令中 `-p` 和 `-e PUBLIC_BASE_URL` 两行换成下面四行，确认已把示例地址换成实际地址。服务端有 NAT 时，`-p` 使用主机实际网卡 IP。`CLIENT_CIDRS` 填管理员上网的出口地址。
+
+```text
+  -p 203.0.113.20:18180:8080 \
+  -e PUBLIC_BASE_URL=http://203.0.113.20:18180 \
+  -e ALLOW_PUBLIC_HTTP=true \
+  -e CLIENT_CIDRS=198.51.100.42/32 \
+```
+
+只开放所需的面板入口并限制来源。玩家只需要游戏端口，默认 UDP 8211。不要把原版 REST、插件 REST 或 RCON 暴露在公网。
+
+使用首页命令启动后，直接[在浏览器里认领](../README.md#claim)。面板自己的数据保存在 `pal-console-data` 命名卷中。下文介绍 Compose 部署，已经启动的面板无需再建一份。
+
 ## 选择镜像来源
 
 ### 从源码构建

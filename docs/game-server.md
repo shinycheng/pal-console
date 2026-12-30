@@ -1,6 +1,6 @@
 # 新手附录 · 先准备游戏端
 
-本项目的安装包只包含面板。尚未运行游戏的读者可以先完成[演练课](../README.md#training)，再准备本页的上游。已有游戏服的读者直接跳到[原版 REST](../README.md#upstream)，不要用新服文件覆盖现有世界。
+本项目的安装包只包含面板。还没安装游戏服，也可以先在面板[用模拟角色练习](../README.md#training)。已有游戏服的读者直接跳到[接口和令牌设置](paldefender.md)，不要用新服文件覆盖现有世界。
 
 ## 1. 选择版本和主机
 
@@ -85,9 +85,9 @@ docker compose -p palworld logs --tail=60 palworld-server
 
 ## 5. 准备读取并接入面板
 
-1. 正常停服后调整 `PalDefender/RESTAPI/RESTConfig.json` 中的监听和来源，按[第 5 课](../README.md#upstream)执行。仅限受控专用容器网络时，可在游戏容器内监听所有 IPv4 接口。不要发布原始管理口。
-2. 按[第 6 课](../README.md#tokens)建立独立只读令牌。建议先不要创建发放令牌或开启写操作。
+1. 正常停服后调整 `PalDefender/RESTAPI/RESTConfig.json` 中的监听和来源，参照[插件监听设置](paldefender.md#listen)操作。仅限受控专用容器网络时，可在游戏容器内监听所有 IPv4 接口。不要发布原始管理口。
+2. 为面板准备[独立只读令牌](paldefender.md#read)。建议先不要创建发放令牌或开启写操作。
 3. 再次启动游戏并检查插件日志，核对已有世界仍然正确。使用 `docker network inspect palworld_default` 核对网络成员。若使用了自定义项目名或网络名，改用实际名称。
-4. 回到**面板项目目录**，参阅[同机网络步骤](../README.md#linux)接入该网络。按[第 7 课](../README.md#binding)添加站点并选择在线角色。
+4. 按[Docker 命令](../README.md#install)启动面板，然后在网页[添加站点并选择在线角色](../README.md#binding)。
 
 游戏服务和插件由服主独立维护。升级游戏前检查两边的兼容性，服务商托管或其他镜像请使用其实际部署说明。
