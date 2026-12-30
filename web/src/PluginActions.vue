@@ -1,7 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, reactive, watch } from 'vue'
 import { ArrowRight, ShieldAlert, RefreshCw, Check, Search } from '@lucide/vue'
-import { site, api, ready, playerHint, locked, catalog, sitePath, work, loading, report, go } from './api'
+import {
+  site,
+  api,
+  ready,
+  auth,
+  cancelAuth,
+  playerHint,
+  locked,
+  catalog,
+  sitePath,
+  work,
+  loading,
+  report,
+  go,
+} from './api'
 import { type Resource, type Line, type Guild, kinds, stamp } from './model'
 import { controls } from './advanced'
 import Preview from './Preview.vue'
@@ -63,15 +77,31 @@ const needsMany = computed(() => kind.value === 'message')
 const spawn = computed(() => ['summonPal', 'summonNPC'].includes(kind.value))
 const isPal = computed(() => kind.value === 'summonPal')
 const isIP = computed(() => ['banip', 'unbanip'].includes(kind.value))
+const techList = computed(() => ids.value.split(/[,，\s]+/).filter(Boolean))
+const validInput = computed(() => {
+  if (needsOne.value) return !!target.value && (all.value || techList.value.length > 0)
+  if (tab.value === 2) return !!text.value.trim() && (!needsMany.value || !!selected.value.length)
+  if (isIP.value) return !!text.value.trim() && !!ip.value.trim()
+  if (isPal.value && template.value) return !locked('template') && !!file.value
+  if (kind.value === 'summonNPC') return !!npc.value.trim()
+  return kind.value !== 'deletebase' || !!base.value
+})
 const canSend = computed(
-  () =>
-    !locked(kind.value) &&
-    !!site.value?.paired &&
-    !loading.value &&
-    (!needsOne.value || !!target.value) &&
-    (!needsMany.value || !!selected.value.length) &&
-    (kind.value !== 'deletebase' || !!base.value),
+  () => !locked(kind.value) && !!site.value?.paired && !loading.value && validInput.value,
 )
+const lostTargets = ref(false)
+watch(ready, (players) => {
+  const online = new Set(players.map((p) => p.ref))
+  const next = selected.value.filter((ref) => online.has(ref))
+  if ((!target.value || online.has(target.value)) && next.length === selected.value.length) return
+  if (!online.has(target.value)) target.value = ''
+  selected.value = next
+  lostTargets.value = true
+  if (order.value && !auth.busy) {
+    order.value = undefined
+    cancelAuth()
+  }
+})
 const status = computed(() => report.value?.capabilities[kind.value] || '请先测试连接')
 interface Ban {
   type: string
@@ -121,6 +151,7 @@ watch(tab, (t) => {
   if (t === 4) void work(lookup)
 })
 watch(kind, () => {
+  lostTargets.value = false
   all.value = false
   selected.value = []
   target.value = ''
@@ -132,13 +163,11 @@ watch(kind, () => {
   coords.disableDamageMeter = false
 })
 async function submit() {
+  if (!validInput.value || locked(kind.value)) throw new Error('请先核对权限、在线角色和必填内容')
   const line: Line = { kind: kind.value, amount: 1 }
   const refs = needsOne.value ? [target.value] : needsMany.value ? [...selected.value] : []
   if (needsOne.value) {
-    const list = ids.value
-      .trim()
-      .split(/[,，\s]+/)
-      .filter(Boolean)
+    const list = techList.value
     if (!all.value && list.some((v) => v.toLowerCase() === 'all'))
       throw new Error('如要处理全部科技，请单独勾选全部')
     line.id = all.value ? 'All' : [...new Set(list)].join(',')
@@ -197,6 +226,9 @@ async function submit() {
             {{ kinds[v] }}
           </button>
         </div>
+        <small class="callout warn" v-if="lostTargets && (needsOne || needsMany)">
+          在线名单已变化，已移除不可用的角色，请重新核对。
+        </small>
         <template v-if="needsOne">
           <label>
             选择在线角色
@@ -210,7 +242,7 @@ async function submit() {
           <label v-if="!all">
             科技 ID
             <textarea
-              v-model="ids"
+              v-model.trim="ids"
               required
               rows="3"
               placeholder="例如 Technology_ElecBaton，多个 ID 用逗号分隔"
@@ -228,9 +260,11 @@ async function submit() {
         </template>
         <template v-if="spawn">
           <label class="check" v-if="isPal">
-            <input type="checkbox" v-model="template" />
+            <input type="checkbox" v-model="template" :disabled="locked('template') && !template" />
             使用已批准的帕鲁模板
           </label>
+          <small v-if="isPal && locked('template')">模板召唤还需要开通帕鲁模板权限。仍可按种类召唤。</small>
+          <small v-else-if="isPal && template">本次将同时占用召唤和模板额度。</small>
           <label v-if="isPal && template">
             批准的模板
             <select required v-model="file">
@@ -309,7 +343,13 @@ async function submit() {
           </template>
           <label>
             消息内容
-            <textarea rows="4" maxlength="200" required v-model="text" placeholder="最多 200 字"></textarea>
+            <textarea
+              rows="4"
+              maxlength="200"
+              required
+              v-model.trim="text"
+              placeholder="最多 200 字"
+            ></textarea>
           </label>
           <p class="text-sm muted">
             {{ needsMany ? '仅发送给已勾选的角色，逐人记录回执。' : '所有在线玩家都会收到本次消息。' }}
@@ -344,7 +384,7 @@ async function submit() {
           </label>
           <label>
             操作原因
-            <input required maxlength="160" v-model="text" />
+            <input required maxlength="160" v-model.trim="text" />
           </label>
           <p class="callout warn">
             共享出口可能影响多名玩家。不能封禁私网、回环或网桥地址，解封必须能匹配当前记录。

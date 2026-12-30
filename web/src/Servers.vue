@@ -72,10 +72,13 @@ function available(k: string) {
   if (k === 'rcon' || k === 'config')
     return !!info.value?.guardGame && normalized(f.game, '/v1/api') === info.value.guardGame && !!f.plugin
   return (
-    !!(key === 'game' ? f.game : f.plugin) && !!(creds[key] || preserved(key)) && !remove.value.includes(key)
+    !!(key === 'game' ? f.game : f.plugin) &&
+    !!(creds[key] || (preserved(key) && !remove.value.includes(key)))
   )
 }
 function applyScopes() {
+  const pending = remove.value.filter((key) => !creds[key] && preserved(key))
+  if (pending.length !== remove.value.length) remove.value = pending
   if (automatic.value) form.value.scopes = scopeList.value.filter(available)
 }
 const current = computed(() => sites.value.find((s) => s.id === form.value.id))
@@ -84,9 +87,22 @@ const normalized = (raw: string, end: string) => {
   return v ? v + (v.endsWith(end) ? '' : end) : ''
 }
 const publicLink = computed(() => new URL('status?site=' + activeID.value, base).href)
-watch([creds, remove, () => form.value.game, () => form.value.plugin, automatic, scopeList], applyScopes, {
-  deep: true,
-})
+watch(
+  [
+    creds,
+    remove,
+    () => form.value.game,
+    () => form.value.plugin,
+    () => form.value.demo,
+    automatic,
+    scopeList,
+  ],
+  applyScopes,
+  {
+    deep: true,
+    immediate: true,
+  },
+)
 function edit(s?: Server) {
   automatic.value = !s
   editing.value = true
@@ -99,15 +115,18 @@ function edit(s?: Server) {
 function save() {
   applyScopes()
   const data = copy(form.value)
+  const credentials = { ...creds }
+  const deletions = remove.value.filter((key) => !credentials[key] && preserved(key))
+  const auto = automatic.value
   verify(
     data.id ? '保存站点设置' : '创建站点',
     data.name + ' · 配置更新会让待确认预览失效。新站点须先核对世界，才能办理真实操作。',
     async (proof) => {
       const res = await api<Server>('app/servers', {
         server: data,
-        auto: automatic.value,
-        credentials: creds,
-        remove: remove.value,
+        auto,
+        credentials,
+        remove: deletions,
         proof,
       })
       for (const key in creds) creds[key] = ''
@@ -250,13 +269,25 @@ function preserved(key: string) {
             {{ name }}
             <input
               v-model="creds[key]"
-              :disabled="remove.includes(key)"
+              :aria-label="name"
               type="password"
               autocomplete="new-password"
-              :placeholder="preserved(key) ? '已保存 · 留空保留' : '填写' + name"
+              :placeholder="
+                remove.includes(key)
+                  ? '将移除 · 填新值可替换'
+                  : preserved(key)
+                    ? '已保存 · 留空保留'
+                    : '填写' + name
+              "
             />
             <span class="check" v-if="preserved(key) && ['grant', 'mod'].includes(key)">
-              <input type="checkbox" :value="key" v-model="remove" :disabled="!!creds[key]" />
+              <input
+                type="checkbox"
+                :value="key"
+                v-model="remove"
+                :aria-label="'移除' + name"
+                :disabled="!!creds[key]"
+              />
               移除此令牌
             </span>
           </label>

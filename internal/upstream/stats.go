@@ -12,7 +12,7 @@ import (
 type Fields map[string]string
 
 var safeField = regexp.MustCompile(`^[\p{L}0-9_\- /\[\]]{1,300}$`)
-var fieldRisk = regexp.MustCompile(`(?i)(?:^ip$|_ip$|user_?id|container_?id|_?uid|token|secret|password|steam_|gdk_|epic_|^(?:[0-9a-f]{8}-)?[0-9a-f-]{22,}$)`)
+var fieldRisk = regexp.MustCompile(`(?i)(?:^ip$|_ip$|user_?id|container_?id|(?:^|[ _/\-]|player|owner|guild|user|member|account|container|base|character|instance|session|unique|pal)(?:uid|uuid|guid)(?:$|[ _/\-])|token|secret|password|steam_|gdk_|epic_|^(?:[0-9a-f]{8}-)?[0-9a-f-]{22,}$)`)
 
 func (f *Fields) UnmarshalJSON(b []byte) error {
 	var value any
@@ -52,6 +52,8 @@ func toFields(value any) Fields {
 			}
 		case string:
 			out[key] = Clean(q, 120)
+		case int:
+			out[key] = strconv.Itoa(q)
 		case float64:
 			out[key] = strconv.FormatFloat(q, 'f', -1, 64)
 		case bool:
@@ -100,21 +102,35 @@ func palRow(group string, pal pet) Row {
 		}
 		notes = append(notes, n)
 	}
-	return Row{Group: group, Name: nameOf("pal", pal.PalID), ID: Clean(pal.PalID, 96), Count: pal.Level, Note: strings.Join(notes, " "), Attributes: pal.Attributes}
+	return Row{Group: group, Name: nameOf("pal", pal.PalID), ID: Clean(pal.PalID, 96), Count: pal.Level, Note: strings.TrimSpace(strings.Join(notes, " ")), Attributes: pal.Attributes}
 }
 
 type workers []Row
 
 func (w *workers) UnmarshalJSON(b []byte) error {
+	*w = nil
 	var bag map[string]pet
 	if json.Unmarshal(b, &bag) != nil {
-		var ls []pet
-		if json.Unmarshal(b, &ls) != nil {
-			return nil
+		var ls []json.RawMessage
+		if err := json.Unmarshal(b, &ls); err != nil {
+			return err
 		}
-		bag = map[string]pet{}
-		for i, p := range ls {
-			bag[strconv.Itoa(i)] = p
+		for _, data := range ls {
+			var p pet
+			if err := json.Unmarshal(data, &p); err != nil {
+				return err
+			}
+			if p.PalID != "" {
+				*w = append(*w, palRow("据点", p))
+				continue
+			}
+			// Camp marshals the normalized rows, not the upstream pet shape.
+			var row Row
+			if json.Unmarshal(data, &row) == nil && row.Group == "据点" && SafeID.MatchString(row.ID) {
+				row.Name = nameOf("pal", row.ID)
+				row.Note = Clean(row.Note, 480)
+				*w = append(*w, row)
+			}
 		}
 	}
 	for _, p := range bag {

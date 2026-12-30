@@ -42,7 +42,7 @@ func main() {
 		os.MkdirAll(dir, 0700)
 		os.MkdirAll(ini, 0700)
 		put(ini+"/GameUserSettings.ini", "DedicatedServerName="+id+"\n")
-		put(ini+"/PalWorldSettings.ini", `OptionSettings=(AdminPassword="demo-fixture",ServerPassword="join-demo",RESTAPIEnabled=True,RESTAPIPort=8212,RCONEnabled=False)`)
+		put(ini+"/PalWorldSettings.ini", "[/Script/Pal.PalGameWorldSettings]\n"+`OptionSettings=(AdminPassword="demo-fixture",ServerPassword="join-demo",RESTAPIEnabled=True,RESTAPIPort=8212,RCONEnabled=False)`)
 		save()
 		return
 	}
@@ -69,6 +69,9 @@ func main() {
 		go func() {
 			time.Sleep(18 * time.Second)
 			if mode == "lost" {
+				if err := os.Mkdir(dir+"/world_save_bak", 0700); err != nil {
+					log.Fatal(err)
+				}
 				state.Store(1)
 				fmt.Println("TEST simulated unloaded world")
 			}
@@ -94,6 +97,9 @@ func main() {
 		stop := make(chan os.Signal, 1)
 		signal.Notify(stop, syscall.SIGTERM)
 		<-stop
+		if state.Load() == 4 {
+			fmt.Println("UNSAFE WRITE: interrupted save")
+		}
 		fmt.Println("TEST child terminated", state.Load())
 		os.Exit(0)
 	}()
@@ -113,14 +119,22 @@ func main() {
 			}
 			if name == "save" {
 				fmt.Println("TEST explicit save", s)
-				if mode == "slow" {
-					state.Store(4)
+				if mode == "slow" || mode == "late" {
+					if !state.CompareAndSwap(0, 4) {
+						fmt.Println("UNSAFE WRITE: repeated save while pending")
+						w.WriteHeader(409)
+						return
+					}
 					if os.Mkdir(dir+"/world_save_temp", 0700) != nil {
 						w.WriteHeader(500)
 						return
 					}
 					go func() {
-						time.Sleep(31 * time.Second)
+						delay := 31 * time.Second
+						if mode == "late" {
+							delay = 116 * time.Second
+						}
+						time.Sleep(delay)
 						save()
 						if e := os.Remove(dir + "/world_save_temp"); e != nil {
 							log.Fatal(e)

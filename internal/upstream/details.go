@@ -12,8 +12,15 @@ import (
 var DetailPermission = map[string]string{"player": "REST.Player.Read", "items": "REST.Items.Read", "pals": "REST.Pals.Read", "techs": "REST.Techs.Read", "progression": "REST.Progression.Read", "guilds": "REST.Guilds.Read", "guild": "REST.Guild.Read", "bans": "REST.Banlist.Read"}
 var ipPattern = regexp.MustCompile(`(\d{1,3}\.){3}\d{1,3}|(?i)([0-9a-f]{0,4}:){2,}[a-f0-9:]*`)
 
+var clockText = regexp.MustCompile(`^(?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d$`)
+
 func Clean(s string, limit int) string {
-	s = ipPattern.ReplaceAllString(strings.TrimSpace(s), "***")
+	s = ipPattern.ReplaceAllStringFunc(strings.TrimSpace(s), func(part string) string {
+		if part == "::" || clockText.MatchString(part) {
+			return part
+		}
+		return "***"
+	})
 	r := []rune(strings.Map(func(r rune) rune {
 		if r < 32 || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
 			return -1
@@ -133,7 +140,7 @@ func (c *Client) Detail(ctx context.Context, kind, account, uid string) (Detail,
 				return bad()
 			}
 			available++
-			data.Sections[groups[k]] = toFields(map[string]any{"已用": *ct.UsedSlots})
+			data.Sections[groups[k]] = Fields{"已用": strconv.Itoa(*ct.UsedSlots)}
 			if ct.MaxSlots != nil {
 				data.Sections[groups[k]]["总格数"] = strconv.Itoa(*ct.MaxSlots)
 			}

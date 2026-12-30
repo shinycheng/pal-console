@@ -40,12 +40,11 @@ func (g *supervisor) runLocal(ctx context.Context, c ops.Call) ops.Reply {
 		return ops.Refuse("未开放此操作")
 	}
 	rc := ops.Console{Port: g.x.rconPort, Password: g.x.admin}
-	var cfg struct{ RCONbase64 bool }
-	b, err := os.ReadFile(pluginDir + "/Config.json")
-	if err != nil || json.Unmarshal(b, &cfg) != nil {
+	encoding, err := ops.RCONEncoding(pluginDir)
+	if err != nil {
 		return ops.Refuse("请检查插件配置格式")
 	}
-	rc.Base64 = cfg.RCONbase64
+	rc.Base64 = encoding
 	if j.Action == "commands" {
 		allowed, err := rc.Discover(ctx)
 		if err != nil {

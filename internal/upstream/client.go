@@ -245,8 +245,11 @@ func (c *Client) call(ctx context.Context, ch channel, path string, body, out an
 	if err != nil || len(data) > limit {
 		return Failed
 	}
-	var envelope struct{ Error *struct{ Code string } }
-	_ = json.Unmarshal(data, &envelope)
+	var envelope struct {
+		Error   *struct{ Code string }
+		Success json.RawMessage
+	}
+	envelopeErr := json.Unmarshal(data, &envelope)
 	ec := ""
 	if envelope.Error != nil {
 		ec = envelope.Error.Code
@@ -281,6 +284,11 @@ func (c *Client) call(ctx context.Context, ch channel, path string, body, out an
 		return Failed
 	case res.StatusCode != 200 || envelope.Error != nil:
 		return Failed
+	// PalDefender 1.10.2 uses different success shapes by endpoint. Some
+	// only return counts or an object. A contradictory flag must never be
+	// overwritten by matching payload data, even for those endpoints.
+	case body != nil && ch != game && (envelopeErr != nil || len(envelope.Success) > 0 && !bytes.Equal(bytes.TrimSpace(envelope.Success), []byte("true"))):
+		return Changed
 	}
 	if out != nil {
 		if json.Unmarshal(data, out) != nil {

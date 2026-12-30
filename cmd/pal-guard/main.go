@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -27,6 +29,7 @@ type incident struct {
 }
 type status struct {
 	sample
+	UDP      int        `json:"udp"`
 	PID      int        `json:"pid"`
 	Misses   int        `json:"misses"`
 	Restarts int        `json:"restarts"`
@@ -49,8 +52,22 @@ func (g *supervisor) snapshot() status {
 }
 func (g *supervisor) record(event string, s sample) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := time.Now()
 	if s.State != "" {
+		if s.At == 0 {
+			s.At = now.Unix()
+		}
 		g.st.sample = s
+	} else if g.st.State != "ready" {
+		g.st.At = now.Unix()
+	}
+	if g.x != nil {
+		disk := g.x.inspect(now)
+		g.st.Age, g.st.TempAge = disk.Age, disk.TempAge
+	}
+	if g.st.State == "offline" {
+		g.st.PID = 0
 	}
 	if event != "" {
 		g.st.History = append(g.st.History, incident{time.Now().Unix(), event, g.st.State, g.st.Age})
@@ -60,7 +77,6 @@ func (g *supervisor) record(event string, s sample) {
 		log.Printf("guard event=%s state=%s online=%d fps=%.1f age=%ds temporary=%ds consecutive=%d restarts=%d", event, g.st.State, g.st.Online, g.st.FPS, g.st.Age, g.st.TempAge, g.st.Misses, g.st.Restarts)
 	}
 	b, _ := json.Marshal(g.st)
-	g.mu.Unlock()
 	f, e := os.CreateTemp("/tmp", "pal-guard-")
 	if e != nil {
 		log.Print("guard: status file unavailable")
@@ -82,20 +98,38 @@ func health() bool {
 	if e != nil || json.Unmarshal(b, &s) != nil || !fresh(s, time.Now()) || syscall.Kill(s.PID, 0) != nil {
 		return false
 	}
-	return udpBound()
+	return s.UDP > 0 && s.UDP <= 65535 && udpBound(s.UDP)
 }
-func udpBound() bool {
+
+// -port is the local game listener. PublicPort and -publicport only advertise
+// an external port, which may differ behind NAT.
+func gamePort(args ...string) (int, error) {
+	port := os.Getenv("PAL_GUARD_UDP")
+	found := false
+	for _, arg := range args {
+		flag, value, hasValue := strings.Cut(arg, "=")
+		if !strings.EqualFold(flag, "-port") {
+			continue
+		}
+		if !hasValue || value == "" || found {
+			return 0, errors.New("invalid or duplicate -port argument")
+		}
+		port = value
+		found = true
+	}
+	if port == "" {
+		return 8211, nil
+	}
+	n, e := strconv.ParseUint(port, 10, 16)
+	if e != nil || n == 0 || len(port) > 5 {
+		return 0, errors.New("invalid local game UDP port")
+	}
+	return int(n), nil
+}
+func udpBound(port int) bool {
 	for _, file := range []string{"/proc/net/udp", "/proc/net/udp6"} {
 		b, _ := os.ReadFile(file)
-		port := os.Getenv("PAL_GUARD_UDP")
-		if port == "" {
-			port = "8211"
-		}
-		var p int
-		if _, e := fmt.Sscan(port, &p); e != nil || p < 1 || p > 65535 {
-			return false
-		}
-		if containsPort(string(b), p) {
+		if containsPort(string(b), port) {
 			return true
 		}
 	}
@@ -146,7 +180,7 @@ func (p *policy) decide(s sample, age time.Duration, d diskState) string {
 	}
 	switch s.State {
 	case noWorld:
-		if d.Age >= 90 {
+		if d.canRecover() {
 			return "recover"
 		}
 	case stalled:
@@ -178,7 +212,7 @@ func (g *supervisor) trySave(parent context.Context, empty bool) bool {
 	}
 	for ctx.Err() == nil {
 		d := g.x.inspect(time.Now())
-		if d.Present && d.Level > before.Level && d.Meta > before.Meta && d.TempAge < 0 {
+		if d.idle() && d.Level > before.Level && d.Meta > before.Meta {
 			g.record("save-files-updated", sample{})
 			return true
 		}
@@ -220,7 +254,11 @@ func (g *supervisor) launch(args []string) (*game, error) {
 	if x.world != g.x.world || x.mod != g.x.mod || x.api != g.x.api || x.admin != g.x.admin || x.rconPort != g.x.rconPort {
 		return nil, errors.New("refusing to launch a changed world or plugin")
 	}
-	if udpBound() {
+	port, err := gamePort(args...)
+	if err != nil {
+		return nil, err
+	}
+	if udpBound(port) {
 		return nil, errors.New("game UDP port is already in use")
 	}
 	cmd := exec.Command(gameExe, append([]string{"Pal"}, args...)...)
@@ -238,17 +276,59 @@ func (g *supervisor) launch(args []string) (*game, error) {
 	go func() { _ = cmd.Wait(); p.code = cmd.ProcessState.ExitCode(); close(p.ended) }()
 	g.mu.Lock()
 	g.st.PID = cmd.Process.Pid
+	g.st.UDP = port
 	g.st.Misses = 0
 	g.st.Started = time.Now().Unix()
 	g.mu.Unlock()
 	g.record("process-start", sample{State: "starting", At: time.Now().Unix(), Online: -1})
 	return p, nil
 }
+
+// Keep the supervisor alive if file state cannot be verified. The external
+// runtime owns the container stop deadline; never force a signal on a writer.
+func (g *supervisor) waitForIdle(ctx context.Context, p *game) bool {
+	waitFor := func(d time.Duration) bool {
+		tick := time.NewTimer(d)
+		defer tick.Stop()
+		select {
+		case <-p.ended:
+		case <-ctx.Done():
+		case <-tick.C:
+			return true
+		}
+		return false
+	}
+	for n := 0; !p.done() && ctx.Err() == nil; n++ {
+		d := g.x.inspect(time.Now())
+		if d.idle() {
+			if !waitFor(1200 * time.Millisecond) {
+				break
+			}
+			again := g.x.inspect(time.Now())
+			if again.idle() && d.Level == again.Level && d.Meta == again.Meta {
+				return ctx.Err() == nil && !p.done()
+			}
+		}
+		if n%15 == 0 {
+			g.record("waiting-for-save", sample{})
+		}
+		if !waitFor(time.Second) {
+			break
+		}
+	}
+	if !p.done() {
+		g.record("stop-save-unverified", sample{})
+	}
+	return false
+}
+
 func (g *supervisor) stop(p *game, recovering bool) {
 	if p.done() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 160*time.Second)
+	stopCtx, finish := context.WithTimeout(context.Background(), 210*time.Second)
+	defer finish()
+	ctx, cancel := context.WithTimeout(stopCtx, 160*time.Second)
 	defer cancel()
 	if !recovering {
 		g.record("requested-stop", sample{State: "stopping", At: time.Now().Unix(), Online: -1})
@@ -268,27 +348,13 @@ func (g *supervisor) stop(p *game, recovering bool) {
 	if p.done() {
 		return
 	}
-	// A manual stop must not cut across an in-progress commit, even if one
-	// request timed out. The outer container grace period is 240 seconds.
-	if !recovering {
-		for n := 0; !p.done(); n++ {
-			d := g.x.inspect(time.Now())
-			if !d.ActiveWriter {
-				if p.await(1200 * time.Millisecond) {
-					return
-				}
-				again := g.x.inspect(time.Now())
-				if !again.ActiveWriter && d.Level == again.Level && d.Meta == again.Meta {
-					break
-				}
-			}
-			if n%15 == 0 {
-				g.record("waiting-for-save", sample{})
-			}
-			if p.await(time.Second) {
-				return
-			}
+	if recovering {
+		if !g.x.inspect(time.Now()).canRecover() {
+			g.record("recovery-deferred", sample{})
+			return
 		}
+	} else if !g.waitForIdle(stopCtx, p) {
+		return
 	}
 	if p.done() {
 		return
@@ -300,6 +366,10 @@ func (g *supervisor) stop(p *game, recovering bool) {
 		// Do not force kill a live world after ambiguous failures.
 		g.record("child-still-running", sample{})
 	}
+}
+func (g *supervisor) childEnded(p *game) {
+	<-p.ended
+	g.record(fmt.Sprintf("child-exit-%d", p.code), sample{State: "offline", Online: -1})
 }
 func (g *supervisor) run(ctx context.Context, args []string) {
 	for ctx.Err() == nil {
@@ -321,7 +391,7 @@ func (g *supervisor) run(ctx context.Context, args []string) {
 			case <-ctx.Done():
 				check.Stop()
 				g.stop(p, false)
-				<-p.ended
+				g.childEnded(p)
 				log.Printf("guard: child ended after stop code=%d", p.code)
 				return
 			case <-p.ended:
@@ -358,7 +428,7 @@ func (g *supervisor) run(ctx context.Context, args []string) {
 					// The outage must still be explicit immediately before stopping.
 					confirm := g.x.probe(ctx)
 					d := g.x.inspect(time.Now())
-					if ctx.Err() == nil && confirm.State == noWorld && confirm.Online == 0 && d.Present && d.Age >= 90 && !d.ActiveWriter {
+					if ctx.Err() == nil && confirm.State == noWorld && confirm.Online == 0 && d.canRecover() {
 						if g.reserve(time.Now()) {
 							authorized = true
 							g.stop(p, true)
@@ -371,12 +441,12 @@ func (g *supervisor) run(ctx context.Context, args []string) {
 									case <-p.ended:
 									case <-ctx.Done():
 										g.stop(p, false)
-										<-p.ended
+										g.childEnded(p)
 										return
 									case <-time.After(period):
 										s := g.x.probe(ctx)
 										d := g.x.inspect(time.Now())
-										if s.State == noWorld && s.Online == 0 && d.Present && d.Age >= 90 && !d.ActiveWriter {
+										if s.State == noWorld && s.Online == 0 && d.canRecover() {
 											g.record("retry-stop-unloaded", s)
 											_ = p.cmd.Process.Signal(syscall.SIGTERM)
 										} else {
@@ -395,10 +465,10 @@ func (g *supervisor) run(ctx context.Context, args []string) {
 			}
 		}
 		check.Stop()
+		g.childEnded(p)
 		if ctx.Err() != nil {
 			return
 		}
-		g.record(fmt.Sprintf("child-exit-%d", p.code), sample{State: "offline", At: time.Now().Unix(), Online: -1})
 		if !authorized && !g.reserve(time.Now()) {
 			g.record("restart-circuit-open", sample{State: "blocked", Online: -1})
 			<-ctx.Done()
@@ -431,6 +501,17 @@ func main() {
 		if !health() {
 			os.Exit(1)
 		}
+		return
+	}
+	if _, e := gamePort(os.Args[1:]...); e != nil {
+		log.Fatal(e)
+	}
+	// Read-only preflight for an existing game volume. No child or socket.
+	if len(os.Args) == 2 && os.Args[1] == "--check" {
+		if _, e := readInstance(); e != nil {
+			log.Fatal(e)
+		}
+		fmt.Println("Existing world and game settings verified")
 		return
 	}
 	syscall.Umask(0077)

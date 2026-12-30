@@ -960,6 +960,24 @@ body:has(dialog[open]) {
 .code-tip button {
   margin-top: 9px;
 }
+.code-tip .pc-switches {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.code-tip .pc-switches button {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.code-tip .code-copy {
+  margin-bottom: 6px;
+  white-space: normal;
+}
+.code-tip code {
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
 .qr {
   max-width: 188px;
   align-self: center;

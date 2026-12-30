@@ -46,18 +46,34 @@ func (j Job) ValidFile() bool {
 		(j.Action == "document" || j.Action == "write" && len(j.Data) > 0 && len(j.Data) <= fileLimit && json.Valid(j.Data) && (j.Revision == "new" || len(j.Revision) == 64))
 }
 func fileRev(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
-func realDirectory(root *os.Root, folder string) bool {
-	for p := folder; p != "."; p = path.Dir(p) {
-		st, e := root.Lstat(p)
-		if e != nil || !st.IsDir() {
-			return false
-		}
+func checkDir(root *os.Root, folder string, create bool) error {
+	if folder == "." {
+		return nil
 	}
-	return true
+	if err := checkDir(root, path.Dir(folder), create); err != nil {
+		return err
+	}
+	st, err := root.Lstat(folder)
+	if errors.Is(err, fs.ErrNotExist) && create {
+		if err = root.Mkdir(folder, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		st, err = root.Lstat(folder)
+	}
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return errors.New("invalid parent")
+	}
+	return nil
+}
+func realDirectory(root *os.Root, folder string) bool {
+	return checkDir(root, folder, false) == nil
 }
 func readConf(root *os.Root, fn string) ([]byte, error) {
-	if !realDirectory(root, path.Dir(fn)) {
-		return nil, errors.New("invalid parent")
+	if err := checkDir(root, path.Dir(fn), false); err != nil {
+		return nil, err
 	}
 	st, e := root.Lstat(fn)
 	if e != nil {
@@ -78,28 +94,74 @@ func readConf(root *os.Root, fn string) ([]byte, error) {
 	return raw, nil
 }
 func withoutBOM(raw []byte) []byte { return bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}) }
-func hide(value any) any {
+func protected(name string, value any, webhook bool) bool {
+	if _, flag := value.(bool); flag || value == nil || value == "" {
+		return false
+	}
+	k := strings.ToLower(name)
+	_, object := value.(map[string]any)
+	return webhook || k == "palwebhooks" && !object || strings.Contains(k, "password") || strings.Contains(k, "secret") ||
+		strings.Contains(k, "token") || strings.Contains(k, "webhookurl") ||
+		strings.Contains(k, "apikey") || strings.Contains(k, "api_key")
+}
+
+// Only restore a placeholder at the exact path where a sensitive value was
+// masked. An unmatched placeholder (including one in a new file) is invalid.
+func privateValues(value, original any, hooks, reading bool) error {
 	switch v := value.(type) {
 	case map[string]any:
+		prev, _ := original.(map[string]any)
 		for k, t := range v {
-			l := strings.ToLower(k)
-			if _, isBool := t.(bool); isBool {
+			if reading && protected(k, t, hooks) {
+				v[k] = masked
 				continue
 			}
-			if strings.Contains(l, "password") || strings.Contains(l, "secret") || strings.Contains(l, "token") || strings.HasPrefix(l, "webhookurl_") {
-				if t != "" {
-					v[k] = masked
+			if !reading && t == masked {
+				if !protected(k, prev[k], hooks) {
+					return errors.New("隐藏字段与原文件不一致，请重新读取")
 				}
-			} else {
-				v[k] = hide(t)
+				v[k] = prev[k]
+				continue
+			}
+			if err := privateValues(t, prev[k], hooks || strings.EqualFold(k, "PalWebhooks"), reading); err != nil {
+				return err
 			}
 		}
 	case []any:
-		for i := range v {
-			v[i] = hide(v[i])
+		prev, _ := original.([]any)
+		for i, t := range v {
+			var old any
+			if i < len(prev) {
+				old = prev[i]
+			}
+			if err := privateValues(t, old, hooks, reading); err != nil {
+				return err
+			}
+		}
+	case string:
+		if !reading && v == masked {
+			return errors.New("请勿在新字段中使用隐藏标记")
 		}
 	}
-	return value
+	return nil
+}
+
+// RCONEncoding reads only the bounded, regular plugin configuration file.
+func RCONEncoding(dir string) (bool, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	b, err := readConf(root, "Config.json")
+	if err != nil {
+		return false, err
+	}
+	var cfg *struct{ RCONbase64 bool }
+	if json.Unmarshal(withoutBOM(b), &cfg) != nil || cfg == nil {
+		return false, errors.New("invalid plugin settings")
+	}
+	return cfg.RCONbase64, nil
 }
 func fileInventory(root *os.Root, group map[string]string, isLog bool) []Resource {
 	result := []Resource{}
@@ -123,46 +185,89 @@ func fileInventory(root *os.Root, group map[string]string, isLog bool) []Resourc
 			result = append(result, Resource{Category: cat, Name: n, Changed: fi.ModTime().Unix(), Bytes: fi.Size()})
 		}
 	}
+	if !isLog {
+		if _, err := root.Lstat("WhiteList.json"); errors.Is(err, fs.ErrNotExist) {
+			result = append(result, Resource{Category: "config", Name: "WhiteList.json", Revision: "new"})
+		}
+	}
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].Changed != result[j].Changed {
 			return result[i].Changed > result[j].Changed
 		}
-		return result[i].Name < result[j].Name
+		if result[i].Name != result[j].Name {
+			return result[i].Name < result[j].Name
+		}
+		return result[i].Category < result[j].Category
 	})
-	return result[:min(400, len(result))]
+	// Reserve space per category, then allocate any remaining places by age.
+	const maximum = 400
+	if len(result) <= maximum {
+		return result
+	}
+	seen := map[string]int{}
+	reserved := make([]bool, len(result))
+	free := maximum
+	for i, r := range result {
+		seen[r.Category]++
+		if seen[r.Category] <= maximum/len(group) {
+			reserved[i] = true
+			free--
+		}
+	}
+	out := make([]Resource, 0, maximum)
+	for i, r := range result {
+		if !reserved[i] {
+			if free == 0 {
+				continue
+			}
+			free--
+		}
+		out = append(out, r)
+	}
+	return out
 }
 func readDocument(root *os.Root, j Job) Reply {
 	if !j.ValidFile() {
 		return Refuse("不支持的配置文档")
 	}
 	b, e := readConf(root, filePath(j.Category, j.Name))
-	var data any
-	if e != nil || json.Unmarshal(withoutBOM(b), &data) != nil {
+	if j.Category == "config" && j.Name == "WhiteList.json" && errors.Is(e, fs.ErrNotExist) {
+		return OK(Resource{Category: j.Category, Name: j.Name, Revision: "new", Data: []string{}})
+	}
+	if e != nil {
 		return Refuse("文件不可用或不是有效的 JSON")
 	}
-	return OK(Resource{Category: j.Category, Name: j.Name, Revision: fileRev(b), Data: hide(data)})
+	return Document(j, b)
+}
+
+// Document applies the same redaction to real and simulated file reads.
+func Document(j Job, b []byte) Reply {
+	var data any
+	if j.Action != "document" || !j.ValidFile() || len(b) > fileLimit || json.Unmarshal(withoutBOM(b), &data) != nil || privateValues(data, nil, false, true) != nil {
+		return Refuse("文件不可用或不是有效的 JSON")
+	}
+	return OK(Resource{Category: j.Category, Name: j.Name, Revision: fileRev(b), Data: data})
 }
 
 var webhookRE = regexp.MustCompile(`^https://(?:discord|discordapp)\.com/api/webhooks/[0-9]+/[\w.-]+$`)
 
 func validConfig(dst, orig map[string]any) error {
-	if len(orig) == 0 || len(dst) != len(orig) || dst["version"] != orig["version"] {
+	if len(orig) == 0 || len(dst) != len(orig) || !reflect.DeepEqual(dst["version"], orig["version"]) {
 		return errors.New("需要保留当前版本和全部原有配置字段")
 	}
 	for k, v := range dst {
 		was, ok := orig[k]
-		if !ok || v == nil {
-			return errors.New("存在未知或空字段")
-		}
-		if v == masked {
-			dst[k] = was
-			continue
-		}
-		if reflect.TypeOf(was) != reflect.TypeOf(v) {
-			return fmt.Errorf("字段类型不符：%s", k)
+		if !ok {
+			return errors.New("存在未知字段")
 		}
 		if reflect.DeepEqual(v, was) {
 			continue
+		}
+		if v == nil || was == nil {
+			return errors.New("不允许改变空字段类型")
+		}
+		if reflect.TypeOf(was) != reflect.TypeOf(v) {
+			return fmt.Errorf("字段类型不符：%s", k)
 		}
 		switch val := v.(type) {
 		case map[string]any:
@@ -172,13 +277,12 @@ func validConfig(dst, orig map[string]any) error {
 			}
 			for name, t := range val {
 				prior, known := before[name]
+				if known && reflect.DeepEqual(t, prior) {
+					continue
+				}
 				s, ok := t.(string)
 				if !ok || !known {
 					return errors.New("未知的消息推送渠道")
-				}
-				if s == masked {
-					val[name] = prior
-					continue
 				}
 				if s != "" && !webhookRE.MatchString(s) {
 					return errors.New("推送仅接受 Discord 的 HTTPS Webhook 地址")
@@ -215,11 +319,17 @@ func validConfig(dst, orig map[string]any) error {
 			}
 		}
 	}
-	if ips, ok := dst["adminIPs"].([]any); ok && dst["adminAutoLogin"] == true && len(ips) == 0 {
-		return errors.New("启用管理员自动登录时必须限制来源地址")
-	}
-	if dst["adminAutoLogin"] == true && dst["useAdminWhitelist"] != true {
-		return errors.New("管理员自动登录须限制来源")
+	if dst["adminAutoLogin"] == true {
+		ips, ok := dst["adminIPs"].([]any)
+		if dst["useAdminWhitelist"] != true || !ok || len(ips) == 0 {
+			return errors.New("启用管理员自动登录时必须限制来源地址")
+		}
+		for _, item := range ips {
+			ip, ok := item.(string)
+			if !ok || !member(ip, "127.0.0.1", "::1") && !PublicAdmin(ip) {
+				return errors.New("自动登录仅允许本机和独立公网 IPv4，不能使用通配符或共享网桥")
+			}
+		}
 	}
 	return nil
 }
@@ -230,6 +340,9 @@ func validateDoc(j Job, raw []byte) ([]byte, error) {
 	}
 	if !j.ValidFile() || json.Unmarshal(j.Data, &after) != nil {
 		return nil, errors.New("JSON 无效或文件过大")
+	}
+	if err := privateValues(after, before, false, false); err != nil {
+		return nil, err
 	}
 	if j.Category == "config" && j.Name == "WhiteList.json" {
 		list, ok := after.([]any)
@@ -272,48 +385,59 @@ func validateDoc(j Job, raw []byte) ([]byte, error) {
 	}
 	return append(data, '\n'), e
 }
-func writeDocument(root *os.Root, j Job, dry bool) Reply {
+
+// PrepareDocument validates revision, preserves hidden values and checks
+// whitelist consistency. The lookup is backed by the current site only.
+func PrepareDocument(j Job, lookup func(category, name string) ([]byte, error)) ([]byte, error) {
 	if !j.ValidFile() || j.Action != "write" {
-		return Refuse("文件名、大小或版本无效")
+		return nil, errors.New("文件名、大小或版本无效")
 	}
-	fn := filePath(j.Category, j.Name)
-	b, e := readConf(root, fn)
+	b, e := lookup(j.Category, j.Name)
 	if j.Revision == "new" {
-		if j.Category == "config" || !errors.Is(e, fs.ErrNotExist) {
-			return Refuse("仅能创建新的游戏模板、召唤或导入规则文件")
+		if j.Category == "config" && j.Name != "WhiteList.json" || !errors.Is(e, fs.ErrNotExist) {
+			return nil, errors.New("仅能创建尚不存在的模板、召唤、导入规则或入服白名单")
 		}
 	} else if e != nil || j.Revision != fileRev(b) {
-		return Refuse("游戏端文件已变化，请重新读取再编辑")
+		return nil, errors.New("游戏端文件已变化，请重新读取再编辑")
 	}
 	data, e := validateDoc(j, b)
 	if e != nil {
-		return Refuse(e.Error())
+		return nil, e
 	}
 	if j.Category == "config" {
-		var cfg map[string]any
-		var wl []any
-		source, err := readConf(root, "Config.json")
-		if err != nil {
-			return Refuse("无法读取插件设置")
-		}
-		wlSource, err := readConf(root, "WhiteList.json")
-		if err != nil {
-			return Refuse("无法读取入服名单")
-		}
+		source, list := data, data
 		if j.Name == "Config.json" {
-			source = data
+			list, e = lookup("config", "WhiteList.json")
+			if errors.Is(e, fs.ErrNotExist) {
+				list, e = []byte("[]"), nil
+			}
 		} else {
-			wlSource = data
+			source, e = lookup("config", "Config.json")
 		}
-		if json.Unmarshal(withoutBOM(source), &cfg) != nil || json.Unmarshal(withoutBOM(wlSource), &wl) != nil {
-			return Refuse("请检查现有配置和入服名单格式")
+		var cfg map[string]any
+		var wl []string
+		if e != nil || json.Unmarshal(withoutBOM(source), &cfg) != nil || cfg == nil || json.Unmarshal(withoutBOM(list), &wl) != nil {
+			return nil, errors.New("请检查现有配置和入服名单格式")
 		}
 		if cfg["useWhitelist"] == true && len(wl) == 0 {
-			return Refuse("请先添加玩家，再开启入服白名单")
+			return nil, errors.New("请先添加玩家，再开启入服白名单")
 		}
+	}
+	return data, nil
+}
+func writeDocument(root *os.Root, j Job, dry bool) Reply {
+	data, e := PrepareDocument(j, func(category, name string) ([]byte, error) {
+		return readConf(root, filePath(category, name))
+	})
+	if e != nil {
+		return Refuse(e.Error())
 	}
 	if dry {
 		return OK(true)
+	}
+	fn := filePath(j.Category, j.Name)
+	if j.Revision == "new" && checkDir(root, path.Dir(fn), true) != nil {
+		return Refuse("无法安全创建插件子目录")
 	}
 	var rnd [12]byte
 	rand.Read(rnd[:])

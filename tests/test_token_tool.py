@@ -47,6 +47,26 @@ class TokenTests(unittest.TestCase):
             self.assertEqual(len(keys), len(tool.NAMES))
             self.assertEqual(len(list(d.iterdir())), len(tool.NAMES))
 
+    def test_relative_directories_and_final_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tokens = Path(tmp) / "RESTAPI" / "Tokens"
+            tokens.mkdir(parents=True)
+            for i, (cwd, folder) in enumerate([
+                (tokens.parent, "Tokens"), (tokens.parent, "./Tokens"), (tokens, "."),
+            ]):
+                name = "Relative" + str(i)
+                cmd = [sys.executable, str(SCRIPT), "read", "--dir", folder, "--name", name]
+                result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=True)
+                data = json.loads((tokens / (name + ".json")).read_text())
+                self.assertEqual(data["Permissions"], tool.GROUPS["read"])
+                self.assertNotIn(data["Token"], result.stdout + result.stderr)
+            alternative = Path(tmp) / "other" / "RESTAPI"
+            alternative.mkdir(parents=True)
+            (alternative / "Tokens").symlink_to(tokens, target_is_directory=True)
+            cmd = [sys.executable, str(SCRIPT), "read", "--dir", "./Tokens", "--name", "Denied"]
+            self.assertNotEqual(subprocess.run(cmd, cwd=alternative, capture_output=True).returncode, 0)
+            self.assertFalse((tokens / "Denied.json").exists())
+
     def test_refuses_paths_and_examples(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp) / "RESTAPI" / "Tokens"

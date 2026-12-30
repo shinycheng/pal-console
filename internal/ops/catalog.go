@@ -138,7 +138,15 @@ func Addr(s string) bool {
 }
 func PublicAdmin(s string) bool {
 	a, e := netip.ParseAddr(s)
-	return e == nil && Addr(s) && !a.IsPrivate() && !strings.HasSuffix(s, ".0") && !strings.HasSuffix(s, ".255")
+	if e != nil || !Addr(s) || a.IsPrivate() || strings.HasSuffix(s, ".0") || strings.HasSuffix(s, ".255") {
+		return false
+	}
+	for _, prefix := range []string{"0.0.0.0/8", "100.64.0.0/10", "198.18.0.0/15", "240.0.0.0/4"} {
+		if netip.MustParsePrefix(prefix).Contains(a) {
+			return false
+		}
+	}
+	return true
 }
 func format(kind, v string) (string, bool) {
 	if len(v) > 440 || v == "" || strings.TrimSpace(v) != v || strings.ContainsAny(v, "\x00\r\n\t;\"'\\/|&`$") {

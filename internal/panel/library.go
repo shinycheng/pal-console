@@ -167,7 +167,7 @@ func (a *App) updateLibrary(q *request) (any, error) {
 func known(k, id string) bool { _, ok := catalog.Find(k, id); return ok }
 func levelOK(v int) bool      { return v >= 1 && v <= 65 }
 func validateLine(db queryer, s Server, l up.Line) (int, error) {
-	if l.Amount < 1 || l.Amount > 100000000 {
+	if l.Amount < 1 || l.Amount > up.MaxAmount {
 		return 0, bad("数量须为范围内正整数")
 	}
 	if up.Advanced(l.Kind) {

@@ -62,7 +62,8 @@ NAMES = {"read": "PalConsole-Read", "items": "PalConsole-Items", "grant": "PalCo
 
 
 def create(directory, name, permissions):
-    directory = Path(directory)
+    # Preserve the final symlink for the explicit safety check below.
+    directory = Path(directory).absolute()
     if directory.is_symlink() or directory.name != "Tokens" or directory.parent.name != "RESTAPI":
         raise ValueError("请指定游戏侧现有 RESTAPI/Tokens 目录，末级目录不能是符号链接")
     if not directory.is_dir() or directory.resolve().parts[-2:] != ("RESTAPI", "Tokens"):

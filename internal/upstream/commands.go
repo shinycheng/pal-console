@@ -63,9 +63,50 @@ func outcome(code Code) Result {
 	}
 }
 
+const MaxAmount = 100000000
+
+// Check the actual wire shape even for callers outside the panel. A single
+// pal, template, egg or management command cannot represent multiple units.
+func validCommand(l Line) bool {
+	if l.Amount < 1 || l.Amount > MaxAmount {
+		return false
+	}
+	if Advanced(l.Kind) {
+		return ValidAction(l)
+	}
+	if l.Pos != nil || l.Vault != "" || l.SealID != "" ||
+		l.Kind != Egg && l.Species != "" ||
+		l.Kind != Egg && l.Kind != Template && l.File != "" ||
+		l.Kind != Pal && l.Kind != Egg && l.Level != 0 ||
+		l.Text != "" && !Moderation(l.Kind) && l.Kind != Announce {
+		return false
+	}
+	switch l.Kind {
+	case Announce, Kick, Ban, Unban:
+		return l.Amount == 1 && l.ID == "" && l.Text != "" && Clean(l.Text, 200) == l.Text
+	case Save:
+		return l.Amount == 1 && l.ID == ""
+	case Item:
+		return SafeID.MatchString(l.ID)
+	case Pal:
+		return l.Amount == 1 && SafeID.MatchString(l.ID) && l.Level >= 1 && l.Level <= 65
+	case Template:
+		return l.Amount == 1 && l.ID == "" && SafeFile(l.File)
+	case Egg:
+		return l.Amount == 1 && SafeID.MatchString(l.ID) &&
+			(l.Species == "" && SafeFile(l.File) && l.Level == 0 ||
+				l.File == "" && SafeID.MatchString(l.Species) && l.Level >= 1 && l.Level <= 65)
+	case EXP, Tech, Ancient:
+		return l.ID == ""
+	case Relic:
+		return SafeID.MatchString(l.ID)
+	}
+	return false
+}
+
 // Execute sends one immutable line. An unexpected status or count is never retryable.
 func (c *Client) Execute(ctx context.Context, user string, l Line) Result {
-	if l.Amount < 1 {
+	if !validCommand(l) {
 		return outcome(Invalid)
 	}
 	if l.Kind == Relic {
@@ -110,21 +151,12 @@ func (c *Client) Execute(ctx context.Context, user string, l Line) Result {
 		path, field = "pals", "Pals"
 		body[field] = []any{map[string]any{"PalID": l.ID, "Level": l.Level}}
 	case Template:
-		if !SafeFile(l.File) {
-			return outcome(Invalid)
-		}
 		path, field = "paltemplate", "PalTemplates"
 		body[field] = []string{l.File}
 	case Egg:
 		path, field = "paleggs", "PalEggs"
 		egg := map[string]any{"EggID": l.ID}
-		if (l.Species == "") == (l.File == "") {
-			return outcome(Invalid)
-		}
 		if l.File != "" {
-			if !SafeFile(l.File) {
-				return outcome(Invalid)
-			}
 			egg["PalTemplate"] = l.File
 		} else {
 			egg["PalID"] = l.Species

@@ -1,6 +1,7 @@
 services:
   pal-console:
-    image: pal-console:0.4.0-rc.1
+    platform: linux/amd64
+    image: pal-console:0.4.0-rc.2
     restart: unless-stopped
     stop_grace_period: 35s
     ports:

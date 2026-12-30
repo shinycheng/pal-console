@@ -101,13 +101,13 @@ python3 create-pd-token.py items --dir "$TOKENS"
 | 普通帕鲁 | `REST.Pals.Give` | 种类和等级，每行一只 |
 | 模板帕鲁 | `REST.PalTemplates.Give` | 游戏主机上已核准的模板文件名 |
 | 帕鲁蛋 | `REST.PalEggs.Give` | 选择蛋类型，再选帕鲁种类和等级，或选已批准模板 |
-| 经验、科技点、古代科技点 | `REST.Progression.Give` | 三种独立增量。填 100 表示增加 100 |
+| 经验、科技点、古代科技点、遗物点 | `REST.Progression.Give` | 按所选项目增加正整数。遗物点还需从 13 种类型中选一种 |
 
-[让配置生效](#reload)后，回到[网页设置真实发放权限](../README.md#grants)。如果还要踢出、封禁或解封，另建独立处置令牌，按需分配 `REST.Punishments.Kick`、`REST.Punishments.Ban` 和 `REST.Punishments.Unban`。
+[让配置生效](#reload)后，将 `PalConsole-Grant.json` 或 `PalConsole-Items.json` 内 `Token` 字段的随机值粘贴到「独立发放令牌」。新站点默认按凭据自动为服主选中整组操作。只给了物品权限时，请取消自动开通，按[只开通物品发放](../README.md#grants)勾选。成员需要另行授权。
 
 ## 运营与处置权限
 
-按[服主授权指南](host.md)创建独立的 `mod` 令牌，默认包括 19 项插件权限，共用 14 个面板操作选项。按需启用时可以先运行 `python3 create-pd-token.py mod --list` 查看清单。该令牌与读取、发放令牌分开。不要将它用于匿名访问。
+网页的第三个插件令牌栏是「运营与处置令牌」，填写 `PalConsole-Operations.json` 内 `Token` 字段的随机值。踢出、封禁、解封和其他运营命令都使用这一枚 `mod`，与读取、发放令牌分开。按[服主授权指南](host.md)生成的完整 `mod` 默认包含 19 项插件权限，面板对应 14 个操作选项。可先运行 `python3 create-pd-token.py mod --list` 查看清单。只需要账号处置时，在 `mod` 内按需保留 `REST.Punishments.Kick`、`REST.Punishments.Ban`、`REST.Punishments.Unban`，关闭自动开通并选中对应操作。不要将这些权限授予匿名访问。
 
 <a id="reload"></a>
 ## 让配置生效

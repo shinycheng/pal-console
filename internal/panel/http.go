@@ -24,7 +24,7 @@ import (
 	"palconsole/web"
 )
 
-const Version = "0.4.0-rc.1"
+const Version = "0.4.0-rc.2"
 
 type obj = map[string]any
 type fault struct {

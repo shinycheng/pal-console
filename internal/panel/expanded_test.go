@@ -2,6 +2,7 @@ package panel
 
 import (
 	"encoding/json"
+	"palconsole/internal/catalog"
 	"palconsole/internal/ops"
 	"palconsole/internal/sim"
 	up "palconsole/internal/upstream"
@@ -122,7 +123,7 @@ func TestOwnerToolSafety(t *testing.T) {
 }
 func TestNewFieldsAndCache(t *testing.T) {
 	r := fixture(t)
-	for _, entry := range []struct{ page, value string }{{"pals", "IVs / HP"}, {"pals", "搬运工"}, {"items", "总格数"}, {"progression", "totalBossDefeatCount"}} {
+	for _, entry := range []struct{ page, value string }{{"pals", "IVs / HP"}, {"pals", "搬运工"}, {"items", "总格数"}, {"items", "已用"}, {"progression", "totalBossDefeatCount"}} {
 		for n := 0; n < 2; n++ {
 			url := "/app/servers/" + r.srv.ID + "/players/" + r.refs[1] + "/" + entry.page
 			w := r.hit("GET", url, nil)
@@ -180,5 +181,88 @@ func TestOwnerUpgradePreservesWorldAndHistory(t *testing.T) {
 	prev, e := byOrder(app.db, order.ID)
 	if e != nil || prev.State != "closed" || prev.Actor != "owner" {
 		t.Fatal("lost order")
+	}
+}
+
+func TestTemplateSummonPolicy(t *testing.T) {
+	r := fixture(t)
+	tpl := Resource{Kind: "template", Label: "summon_v1.json", Draft: &PalDraft{PalID: "Anubis", Level: 12, PartnerSkillLevel: 1, Gender: "None"}, Enabled: true}
+	path := "/app/servers/" + r.srv.ID + "/library"
+	r.call(path, obj{"world": r.srv.World, "revision": r.srv.Revision, "resource": tpl, "proof": proofTest, "installed": true}, &tpl, 200)
+	summon := up.Line{Kind: up.Spawn, File: tpl.Label, Amount: 1, Pos: &up.Options{X: 1}}
+	plain := up.Line{Kind: up.Spawn, ID: "Anubis", Level: 12, Pos: &up.Options{X: 1}, Amount: 1}
+	srv := r.srv
+	srv.Scopes = []string{up.Spawn}
+	r.call("/app/servers", obj{"server": srv, "proof": proofTest}, &r.srv, 200)
+	r.call("/app/grants/preview", r.draft(nil, summon), nil, 403)
+	r.preview(r.draft(nil, plain))
+	r.srv.Scopes = []string{up.Spawn, up.Template}
+	r.srv.Limits[up.Template] = Limit{1, 5, 100, 200, 1}
+	r.call("/app/servers", obj{"server": r.srv, "proof": proofTest}, &r.srv, 200)
+	o := r.preview(r.draft(nil, summon))
+	if o.Payload.Templates[tpl.Label] != tpl.Version {
+		t.Fatal("missing template version")
+	}
+	r.confirm(o, 200)
+	r.run()
+	if r.order(o.ID).Result != "ok" || r.a.training(r.srv.ID).Count("POST", "/v1/pdapi/summon/pal") != 1 {
+		t.Fatal("expected a single authorized summon")
+	}
+	r.call("/app/grants/preview", r.draft(nil, summon), nil, 409)
+	r.call("/app/grants/preview", r.draft([]int{0}, up.Line{Kind: up.Template, Amount: 1, File: tpl.Label}), nil, 409)
+	r.preview(r.draft(nil, plain))
+	// Server-side role restrictions apply even if a bad import included both abilities.
+	for _, role := range []string{operator, distributor, observer} {
+		member := *r
+		member.actor("member-"+role, role, map[string]string{r.srv.ID: r.srv.World}, []string{up.Template, up.Spawn})
+		member.call("/app/grants/preview", member.draft(nil, summon), nil, 403)
+	}
+}
+
+func TestTemplateSummonRechecksBeforeSending(t *testing.T) {
+	r := fixture(t)
+	tpl := Resource{Kind: "template", Label: "latest.json", Draft: &PalDraft{PalID: "Anubis", Level: 10, PartnerSkillLevel: 1, Gender: "None"}, Enabled: true}
+	r.call("/app/servers/"+r.srv.ID+"/library", obj{"world": r.srv.World, "revision": r.srv.Revision, "resource": tpl, "proof": proofTest, "installed": true}, &tpl, 200)
+	o := r.preview(r.draft(nil, up.Line{Kind: up.Spawn, File: tpl.Label, Amount: 1, Pos: &up.Options{X: 1}}))
+	r.confirm(o, 200)
+	stored, err := byOrder(r.a.db, o.ID)
+	if err != nil || currentPolicy(r.a.db, stored, false) != nil {
+		t.Fatal("expected authorized order before revocation", err)
+	}
+	// Exercise revalidation even with no revision bump in a legacy record.
+	r.srv.Scopes = []string{up.Spawn}
+	if _, err := r.a.db.Exec("UPDATE servers SET config=? WHERE id=?", encode(r.srv), r.srv.ID); err != nil {
+		t.Fatal(err)
+	}
+	if currentPolicy(r.a.db, stored, false) != forbidden {
+		t.Fatal("template permission missing at dispatch")
+	}
+	r.run()
+	if r.a.training(r.srv.ID).Count("POST", "/v1/pdapi/summon/pal") != 0 {
+		t.Fatal("summoned after template permission was revoked")
+	}
+}
+func TestSaveRequiresHealthyWorldNotPlayers(t *testing.T) {
+	r := fixture(t)
+	sn, err := r.a.sample(r.srv, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := 0
+	sn.Metrics.Online, sn.Count = &zero, &zero
+	sn.Disagree = false
+	sn.Players = nil
+	u := User{Name: "owner", Active: true, Role: owner}
+	p := Payload{Catalog: catalog.Version, Lines: []up.Line{{Kind: up.Save, Amount: 1}}}
+	if err := checkPolicy(r.srv, u, p, sn); err != nil {
+		t.Fatal("a healthy empty world can save", err)
+	}
+	sn.Metrics.FPS = nil
+	if err := checkPolicy(r.srv, u, p, sn); err == nil {
+		t.Fatal("no fps")
+	}
+	sn.World = ""
+	if err := checkPolicy(r.srv, u, p, sn); err == nil {
+		t.Fatal("no world")
 	}
 }

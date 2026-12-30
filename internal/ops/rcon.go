@@ -112,10 +112,30 @@ func (c Console) send(ctx context.Context, command string) (string, bool, error)
 var cmdName = regexp.MustCompile(`^[a-zA-Z0-9_]{2,40}$`)
 
 func (c Console) Discover(ctx context.Context) (map[string]int, error) {
-	s, _, e := c.send(ctx, "getrconcmds")
-	if e != nil {
-		return nil, e
+	_, available, err := c.negotiate(ctx)
+	return available, err
+}
+
+// Config.json may have been saved but not yet reloaded. Only the fixed,
+// read-only discovery query may be sent in the other encoding. Never retry
+// a failed login or a real command.
+func (c Console) negotiate(ctx context.Context) (Console, map[string]int, error) {
+	for i := 0; i < 2; i++ {
+		s, sent, e := c.send(ctx, "getrconcmds")
+		if e != nil && (!sent || ctx.Err() != nil) {
+			return c, nil, e
+		}
+		if e == nil {
+			if available := parseCommands(s); len(available) > 0 {
+				return c, available, nil
+			}
+		}
+		c.Base64 = !c.Base64
 	}
+	return c, nil, errors.New("缺少插件命令清单")
+}
+
+func parseCommands(s string) map[string]int {
 	cap := map[string]int{}
 	for _, chunk := range strings.Split(s, ";") {
 		key, num, _ := strings.Cut(strings.TrimSpace(chunk), ":")
@@ -124,10 +144,7 @@ func (c Console) Discover(ctx context.Context) (map[string]int, error) {
 			cap[key] = n
 		}
 	}
-	if len(cap) == 0 {
-		return nil, errors.New("缺少插件命令清单")
-	}
-	return cap, nil
+	return cap
 }
 
 var highriskText = regexp.MustCompile(`(?i)(?:adminpassword|serverpassword|password\s*[:=]|apikey|secret|token\s*[:=]|authorization|bearer\s|discord(?:app)?\.com/api/webhooks/|adminlogin|/adminpassword|[a-zA-Z0-9_-]{48,})`)
@@ -170,14 +187,14 @@ func (c Console) Run(ctx context.Context, j Job, user string) Reply {
 	if e != nil {
 		return Refuse(e.Error())
 	}
-	cap, err := c.Discover(ctx)
+	active, cap, err := c.negotiate(ctx)
 	if err != nil {
 		return Refuse("无法读取 RCON 命令列表，请检查游戏端口和权限")
 	}
 	if _, ok := cap[s.Command]; !ok {
 		return Refuse("本版插件未提供该命令")
 	}
-	output, sent, e := c.send(ctx, cmd)
+	output, sent, e := active.send(ctx, cmd)
 	if e != nil && !sent {
 		return Refuse("RCON 连接或凭据不可用，未发送")
 	}

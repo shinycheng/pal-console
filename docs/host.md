@@ -29,7 +29,7 @@ python3 scripts/create-pd-token.py mod   --dir "$TOKENS"
 
 ## 何时需要 Pal Guard
 
-面板仍是一个容器，只对接现有游戏和 PalDefender。REST 功能适用于跨主机部署。使用守护、RCON、配置和日志时，游戏容器和管理台需要在同一台 Linux 主机，通过专用 Unix 套接字通信。无需给面板挂载存档、游戏文件或 Docker 套接字。不要将管理端口直接发布到公网。若服务器在另一台 VPS，可在该 VPS 部署一份本机面板并用 HTTPS 或受保护的网络访问它。
+面板仍是一个容器，只对接现有游戏和 PalDefender。REST 功能适用于跨主机部署。使用守护、RCON、配置和日志时，游戏容器和管理台需要在同一台 Linux 主机，通过专用 Unix 套接字通信。无需给面板挂载存档、游戏文件或 Docker 套接字。不要将管理端口直接发布到公网。如游戏和面板分布在两台主机上，只使用 REST 即可。需要本机功能时，请把面板与游戏放到同一 Docker 主机。
 
 ### 1. 确认游戏已能正常存档
 
@@ -39,7 +39,7 @@ python3 scripts/create-pd-token.py mod   --dir "$TOKENS"
 
 ### 2. 准备程序和专用套接字目录
 
-下载 [Linux amd64 的 Pal Guard](https://github.com/shinycheng/pal-console/releases/download/0.4.0-rc.1/pal-guard-linux-amd64) 后，运行 `sudo install -m 0755 pal-guard-linux-amd64 /srv/palworld/pal-guard` 并跳过下面两条构建与安装命令。也可以从源码构建。以下路径只做示例。套接字目录单独创建，不能复用存档或凭据目录。
+下载 [Linux amd64 的 Pal Guard](https://github.com/shinycheng/pal-console/releases/download/0.4.0-rc.2/pal-guard-linux-amd64) 后，运行 `sudo install -m 0755 pal-guard-linux-amd64 /srv/palworld/pal-guard` 并跳过下面两条构建与安装命令。也可以从源码构建。以下路径只做示例。套接字目录单独创建，不能复用存档或凭据目录。
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o pal-guard ./cmd/pal-guard
@@ -50,7 +50,7 @@ sha256sum /srv/palworld/PalDefender.so
 
 ### 3. 把守护程序放进已有的游戏项目
 
-在原游戏项目加入 [游戏项目覆盖文件](../deploy/compose.pal-guard.yaml) 中的设置。覆盖文件示例的服务名为 `palworld-server`。设置以下变量，最后一项取上一步实际安装的 `.so` 文件哈希，不要用 ZIP 的摘要。
+在原游戏项目加入 [游戏项目覆盖文件](../deploy/compose.pal-guard.yaml) 中的设置。覆盖文件示例的服务名为 `palworld-server`。设置以下变量，`PAL_GUARD_UDP` 填游戏容器内的监听端口，若有 `-port` 启动参数则以该参数为准。[官方文档](https://docs.palworldgame.com/settings-and-operation/arguments/)说明 `-publicport` 只改变对外展示的端口。最后一项取上一步实际安装的 `.so` 文件哈希，不要用 ZIP 的摘要。
 
 ```dotenv
 PAL_GUARD_DIRECTORY=/srv/palworld/control
@@ -59,7 +59,13 @@ PAL_GUARD_UDP=8211
 PALDEFENDER_SHA256=替换为插件动态库的64位小写摘要
 ```
 
-把覆盖文件放在游戏项目目录，先用 `docker compose -f compose.yaml -f compose.pal-guard.yaml config --quiet` 检查。确认服务、世界存档、插件文件、游戏参数、镜像标签和端口映射后，再用相同的两个 `-f` 执行 `up -d --no-build --pull never`。群晖可以合并到原项目 YAML。重建后需要保留覆盖配置。守护在原有游戏容器内直接启动专服并加载插件，原启动脚本中的自定义准备动作需要自行保留。请勿重复预加载动态库。保留 240 秒的容器停服宽限期，以便慢存档完成。守护会独占锁定挂载的 `Saved` 目录，另一个守护实例无法同时启动。仍应避免把同一数据目录交给其他未启用锁的游戏服务。
+把覆盖文件放在游戏项目目录，先用 `docker compose -f compose.yaml -f compose.pal-guard.yaml config --quiet` 检查。确认服务、世界存档、插件文件、游戏参数、镜像标签和端口映射后，再用相同的两个 `-f` 执行 `up -d --no-build --pull never`。管理界面只能导入一份 YAML 时，可以用相同的 `-f` 参数执行 `config` 查看合并结果。重建后需要保留覆盖配置。守护在原有游戏容器内直接启动专服并加载插件，原启动脚本中的自定义准备动作需要自行保留。请勿重复预加载动态库。保留 240 秒的容器停服宽限期，以便慢存档完成。守护会独占锁定挂载的 `Saved` 目录，另一个守护实例无法同时启动。仍应避免把同一数据目录交给其他未启用锁的游戏服务。
+
+需要在切换前核对原世界时，可以在**游戏项目**目录运行下列只读预检。按实际服务名替换 `palworld-server`。它检查配置文件中的有效设置、主存档和配置的插件摘要，执行完就退出，不启动第二个游戏进程，也不向游戏发命令。它不能代替启动后的网络与存档验证。
+
+```sh
+docker compose -f compose.yaml -f compose.pal-guard.yaml run --rm --no-deps --entrypoint /pal/pal-guard palworld-server --check
+```
 
 ### 4. 在独立面板项目中接入本机通道
 
@@ -71,11 +77,19 @@ PAL_GUARD_GID=999
 PAL_GUARD_GAME=http://palworld-server:8212
 ```
 
-`PAL_GUARD_GAME` 与网页「原版 REST 地址」一致。保留面板已有的端口映射、访问地址、数据卷及游戏网络。对 `docker run` 部署，可在命令中镜像名之前加入以下选项。
+`PAL_GUARD_GAME` 与网页「原版 REST 地址」一致。保留面板已有的端口映射、访问地址、数据卷及游戏网络。使用 [Compose 安装示例](../INSTALL.md)且两个项目共用游戏网络时，将面板 `.env` 中原来的 `COMPOSE_FILE` 替换为下方这一行。
+
+```dotenv
+COMPOSE_FILE=compose.yaml:deploy/compose.game-network.yaml:deploy/compose.owner.yaml
+```
+
+不需要共用游戏网络时可写成 `COMPOSE_FILE=compose.yaml:deploy/compose.owner.yaml`。如果已采用其他设置，保留以 `compose.yaml` 开头的列表，只在末尾追加 `:deploy/compose.owner.yaml`，不要重复定义 `COMPOSE_FILE`。在面板目录执行 `docker compose config --quiet`，确认无误后执行 `docker compose up -d --no-build --pull never`。
+
+使用 `docker run` 时，可在启动命令中镜像名之前加入以下选项。
 
 ```text
   --group-add 999 \
-  -v /srv/palworld/control:/run/pal-owner:ro \
+  --mount type=bind,src=/srv/palworld/control,dst=/run/pal-owner,readonly \
   -e PAL_GUARD_SOCKET=/run/pal-owner/guard.sock \
   -e PAL_GUARD_GAME=http://palworld-server:8212 \
 ```
@@ -85,8 +99,9 @@ PAL_GUARD_GAME=http://palworld-server:8212
 ## 运行规则
 
 - 实际运行时每 30 秒检查原版世界标识、在线人数、帧率和主存档时间。新进程启动前两分钟有宽限期。单纯断网、超时、凭据失败或世界变化只显示异常。
-- 曾成功加载的世界若连续三次明确消失、玩家列表为空、存档超过 90 秒未写入、文件仍在且无活跃写入，终止前再核对一次。确认后不调用保存和关服接口，只停止并重启自己的游戏子进程。守护不自动切换存档目录。
+- 曾成功加载的世界若连续三次明确消失、玩家列表为空、主文件和元数据都已至少 90 秒未写入、文件仍在且无活跃写入，终止前再核对一次。确认后不调用保存和关服接口，只停止并重启自己的游戏子进程。守护不自动切换存档目录。
 - 世界依然有效、空服且存档超过 150 秒未更新时，连续三次确认后，在没有存档临时目录的前提下请求一次补存，核对主文件与元数据的更新。不会对仍有玩家的世界强制重启或不断重试保存。
+- 正常停服时会核对存档提交。保存请求超时后守护仍会检查写盘状态，未核实写完不会主动向游戏进程发终止信号。若出现 `stop-save-unverified`，请检查存储。Docker 到达停服宽限时间后仍可能强制结束容器。
 - 子进程意外退出时等待 8 秒再拉起。同一守护进程 30 分钟内最多自动重启两次，超限后需服主检查事件与原有存档。主动停止容器不会触发子进程自动拉起。
 - 事件面板保留本次运行的最近 96 条事件，容器日志可按 `guard event=` 筛选。不会还原旧世界或重置账号。守护用于识别故障并恢复服务，无法消除游戏内部的存档缺陷。
 

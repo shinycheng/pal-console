@@ -124,6 +124,31 @@ async function grant(page: Page, name: string) {
   await shot(page, 'receipt-' + name)
   await button(result, '关闭').click()
 }
+test('认领指引可在 Docker 主机直接执行，手机与桌面不截断', async ({ page }) => {
+  await page.goto(url)
+  const copy = button(page, '复制认领命令')
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 980 })
+    await button(page, 'docker run').click()
+    await expect(copy.locator('code')).toHaveText('docker exec pal-console /pal-console claim')
+    await page.getByLabel('面板账号').fill('服主')
+    await shot(page, 'owner-' + width)
+    if (width === 1280 && process.env.PC_OWNER_SHOT) {
+      await page.getByRole('heading', { name: '认领你的管理台' }).click()
+      const area = await page.locator('.login-form form').boundingBox()
+      if (!area) throw new Error('认领表单不可见')
+      await page.screenshot({
+        path: process.env.PC_OWNER_SHOT,
+        animations: 'disabled',
+        clip: { x: area.x - 20, y: area.y - 20, width: area.width + 40, height: area.height + 40 },
+      })
+    }
+    await button(page, 'Docker Compose').click()
+    await expect(copy.locator('code')).toHaveText('docker compose exec -T pal-console /pal-console claim')
+    await expect(page.getByText('在面板的 Compose 项目目录执行。')).toBeVisible()
+    await shot(page, 'owner-compose-' + width)
+  }
+})
 test('桌面首次认领、发放、账本、页面与恢复码登录', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 960 })
   const recovery = await claim(page)
@@ -286,6 +311,16 @@ test('有版本的模板、礼包和收藏最近使用', async ({ page }) => {
   await button(draft, '保存 v1').click()
   await proof(page)
   await expect(page.locator('.resource')).toContainText('starter_v1.json')
+  await nav(page, '插件操作')
+  await button(page, '召唤').click()
+  await page.getByLabel('使用已批准的帕鲁模板').check()
+  await expect(button(page, '预览操作')).toBeDisabled()
+  await page.getByRole('combobox', { name: '批准的模板' }).selectOption('starter_v1.json')
+  await button(page, '预览操作').click()
+  const summon = page.getByRole('dialog', { name: '核对管理命令' })
+  await expect(summon).toContainText('starter_v1.json')
+  await expect(summon).toContainText('模板 v1')
+  await button(summon, '返回修改').click()
   await nav(page, '物资发放')
   await page.locator('.pick input').nth(1).check()
   await button(page, '收藏金币').first().click()
@@ -507,9 +542,37 @@ test('服主开通新操作、演练守护和 RCON、文档、回执与遗物点
   await nav(page, '守护与配置')
   await expect(page.locator('.content')).toContainText('状态检查')
   await shot(page, 'guard')
+  let longResult = true
+  let reads = 0
+  let releaseRead!: () => void
+  const blockedRead = new Promise<void>((resolve) => {
+    releaseRead = resolve
+  })
+  await page.route('**/app/servers/*/manage', async (route) => {
+    const job = route.request().postDataJSON().job
+    if (job.action === 'rcon' && job.name === 'version' && longResult) {
+      longResult = false
+      return route.fulfill({ json: { output: '演练长结果'.repeat(110) } })
+    }
+    if (job.action === 'document' && job.name === 'Config.json') {
+      reads++
+      if (reads > 2) {
+        const response = await route.fetch()
+        const doc = await response.json()
+        doc.data.RCONTimeout = 4
+        if (reads === 4) await blockedRead
+        return route.fulfill({ response, json: doc })
+      }
+    }
+    return route.continue()
+  })
   await button(page, 'RCON').click()
   await button(page, '执行查询').click()
+  await page.getByLabel('筛选查询结果').fill('无匹配')
+  await expect(page.locator('pre')).toBeEmpty()
+  await button(page, '执行查询').click()
   await expect(page.locator('pre')).toContainText('模拟结果')
+  await expect(page.getByLabel('筛选查询结果')).toHaveCount(0)
   await page.getByLabel('选择操作').selectOption('settime')
   await page.getByLabel('小时 0–23 或 day、night').fill('day')
   await button(page, '预览命令').click()
@@ -530,6 +593,58 @@ test('服主开通新操作、演练守护和 RCON、文档、回执与遗物点
   await nav(page, '守护与配置')
   await button(page, '插件配置').click()
   await expect(page.getByLabel('logChat')).toBeChecked()
+  await button(page, '刷新本页').click()
+  const numeric = page.getByLabel('RCONTimeout')
+  await expect(numeric).toHaveValue('4')
+  for (const decimal of ['0.05', '1.05', '-0.5']) {
+    await numeric.fill('')
+    await numeric.pressSequentially(decimal)
+    await expect(numeric).toHaveValue(decimal, { timeout: 1200 })
+    await expect(button(page, '预览保存')).toBeEnabled()
+    await button(page, '编辑 JSON').click()
+    expect(JSON.parse(await page.getByLabel('配置 JSON').inputValue()).RCONTimeout).toBe(Number(decimal))
+    await button(page, '表单模式').click()
+  }
+  await numeric.fill('4')
+  await expect(button(page, '预览保存')).toBeDisabled()
+  await button(page, '刷新本页').click()
+  await expect.poll(() => reads).toBe(4)
+  await numeric.fill('')
+  await expect(numeric).toBeFocused()
+  await expect(button(page, '编辑 JSON')).toBeDisabled()
+  releaseRead()
+  await expect(button(page, '刷新本页')).toBeEnabled()
+  await expect(numeric).toHaveValue('')
+  await expect(button(page, '编辑 JSON')).toBeDisabled()
+  await expect(button(page, '在 JSON 中编辑').first()).toBeDisabled()
+  await expect(button(page, '预览保存')).toBeDisabled()
+  await page.getByLabel('logChat').uncheck()
+  await numeric.fill('5')
+  await expect(numeric).toBeFocused()
+  await expect(button(page, '编辑 JSON')).toBeEnabled()
+  await expect(button(page, '预览保存')).toBeEnabled()
+  await button(page, '刷新本页').click()
+  await expect(numeric).toHaveValue('5')
+  await expect(page.getByLabel('logChat')).not.toBeChecked()
+  await expect(button(page, '预览保存')).toBeEnabled()
+  expect(reads).toBe(4)
+  await expect(button(page, '在 JSON 中编辑').first()).toBeEnabled()
+  page.once('dialog', (dialog) => dialog.accept())
+  await button(page, '新建').click()
+  await page.getByLabel('新文件名').fill('draft1.json')
+  await page.getByLabel('配置 JSON').fill('')
+  await button(page, '刷新本页').click()
+  await expect(button(page, '刷新本页')).toBeEnabled()
+  await expect(page.getByLabel('新文件名')).toHaveValue('draft1.json')
+  await expect(page.getByLabel('配置 JSON')).toHaveValue('')
+  await page.getByLabel('配置 JSON').fill('{"PalID":"Anubis","Level":5,"params":[1e999]}')
+  await expect(button(page, '预览保存')).toBeDisabled()
+  await page.getByLabel('配置 JSON').fill('{"PalID":"Anubis","Level":5}')
+  await expect(button(page, '预览保存')).toBeEnabled()
+  await page.getByLabel('新文件名').fill('   ')
+  await expect(button(page, '预览保存')).toBeDisabled()
+  await page.getByLabel('新文件名').press('Enter')
+  await expect(page.getByRole('dialog', { name: '核对管理命令' })).toHaveCount(0)
   await button(page, '日志').click()
   await expect(page.locator('pre')).toContainText('演练日志')
   await shot(page, 'server-log')
@@ -584,4 +699,83 @@ test('手机新增页面和凭据权限自动勾选', async ({ page }) => {
   await page.getByLabel('按凭据自动开通服主权限').uncheck()
   await button(page, '清空操作').click()
   await expect(page.locator('.limits input:checked')).toHaveCount(0)
+})
+
+test('插件操作会移除离线目标并阻止空白输入', async ({ page }) => {
+  await claim(page)
+  await nav(page, '插件操作')
+  const submit = button(page, '预览操作')
+  const scenario = page.getByLabel('演练场景')
+  const pick = page.getByLabel('选择在线角色')
+  await pick.selectOption({ index: 2 })
+  await page.getByLabel('科技 ID').fill(' ，, ')
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('科技 ID').fill('Technology_ElecBaton')
+  await expect(submit).toBeEnabled()
+  await scenario.selectOption('offline')
+  await expect(pick).toHaveValue('')
+  await expect(submit).toBeDisabled()
+  await scenario.selectOption('normal')
+  await button(page, '消息').click()
+  const players = page.locator('.pc-scroll input[type=checkbox]')
+  await expect(players).toHaveCount(5)
+  await players.nth(1).check()
+  await page.getByLabel('消息内容').fill('    ')
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('消息内容').fill('演练通知')
+  await expect(submit).toBeEnabled()
+  await scenario.selectOption('offline')
+  await expect(players).toHaveCount(4)
+  await expect(submit).toBeDisabled()
+  await expect(page.getByText('已选 0 人')).toBeVisible()
+  await players.first().check()
+  const req = page.waitForRequest((r) => r.url().endsWith('/app/grants/preview'))
+  await submit.click()
+  expect((await req).postDataJSON().refs).toHaveLength(1)
+  await button(page.getByRole('dialog', { name: '核对管理命令' }), '返回修改').click()
+  await button(page, 'IP 处置').click()
+  await page.getByLabel('目标 IPv4').fill('203.0.113.11')
+  await page.getByLabel('操作原因').fill('    ')
+  await expect(submit).toBeDisabled()
+})
+
+test('已存令牌的移除、替换与站点地址变化', async ({ page }) => {
+  await claim(page)
+  // Add one display-only fixture to the local GET response. No connector or write is used.
+  await page.route('**/app/servers', async (route) => {
+    if (route.request().method() !== 'GET') return route.abort()
+    const response = await route.fetch()
+    const data = await response.json()
+    data.servers.push({
+      ...data.servers[0],
+      id: 'f'.repeat(24),
+      name: '离线凭据样例',
+      active: false,
+      demo: false,
+      game: 'http://game.invalid:8212/v1/api',
+      plugin: 'http://game.invalid:17993/v1/pdapi',
+      has: { game: true, read: true, grant: true, mod: true, guard: false },
+    })
+    await route.fulfill({ response, json: data })
+  })
+  await page.reload()
+  await nav(page, '连接与权限')
+  await button(page, '编辑离线凭据样例').click()
+  await page.getByLabel('按凭据自动开通服主权限').check()
+  const checked = page.locator('.limits input:checked')
+  const remove = page.getByRole('checkbox', { name: '移除独立发放令牌' })
+  const grant = page.getByLabel('独立发放令牌', { exact: true })
+  await expect(checked).toHaveCount(24)
+  await remove.check()
+  await expect(checked).toHaveCount(16)
+  await grant.fill('new-demo-value')
+  await expect(remove).not.toBeChecked()
+  await expect(checked).toHaveCount(24)
+  await grant.fill('')
+  await remove.check()
+  await page.getByLabel('PalDefender REST 地址').fill('http://second.invalid:17993')
+  await expect(remove).toHaveCount(0)
+  await expect(checked).toHaveCount(2)
+  await grant.fill('second-demo-value')
+  await expect(checked).toHaveCount(10)
 })

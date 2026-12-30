@@ -1,19 +1,40 @@
-# 帕鲁管理台 · 离线安装
+# 用 Docker Compose 启动帕鲁管理台
 
-适用于已安装 Docker 和 Compose 的 Linux amd64 主机。包中包含面板和可选的 Pal Guard 守护程序，不含游戏、插件、玩家数据、账号或生产密钥。直接使用 Docker 命令请看[快速启动](README.md#install)。下文供离线包和群晖项目使用，两种方式任选其一。群晖已有独立项目时，不要再创建第二份指向同一卷的实例。
+群晖、VPS 和其他 Linux amd64 主机使用同一套 Docker 镜像、Compose 文件和网页。已有运行中的游戏服和 PalDefender，并已启用两边的 REST 接口，就能接入。游戏服和面板各自独立启停。
 
-## Linux 与 VPS
+**只想用两条 Docker 命令启动？** 直接看[快速启动](README.md#install)。已运行面板请看[网页认领](README.md#claim)或[升级步骤](docs/recovery.md#升级或移除)，不要再启动一套指向原数据卷的服务。
 
-在目标主机的空目录解压本安装包，进入解压后的 `pal-console-0.4.0-rc.1` 子目录。使用有 Docker 操作权限的本机账号。提前准备好已有游戏服的两个 API 地址和各自凭据。若只想演练可先不填。
+## 1. 导入镜像
+
+在 Docker 主机的新目录解压[完整安装包](https://github.com/shinycheng/pal-console/releases/download/0.4.0-rc.2/pal-console-0.4.0-rc.2-linux-amd64.zip)，进入 `pal-console-0.4.0-rc.2` 目录执行。下列命令用于首次安装。
 
 ```sh
 sha256sum -c SHA256SUMS
-docker image load -i pal-console-0.4.0-rc.1-linux-amd64.tar.gz
+docker load -i pal-console-0.4.0-rc.2-linux-amd64.tar.gz
 sudo install -d -m 0700 -o 10001 -g 10001 ./panel-data
 cp -n .env.example .env
 ```
 
-编辑新建的 `.env`，设置访问地址后启动。默认只绑定本机。通过网络访问时须同时设置 BIND_ADDRESS 和 PUBLIC_BASE_URL，浏览器地址应与后者一致。不要把示例公网 IP 当成真实目标。
+如已用容器管理界面导入同一份 `.tar.gz`，跳过 `docker load`。镜像只需导入一次。源码用户可以[自行构建](docs/deployment.md#build)，再使用同样的配置。
+
+## 2. 填好地址和网络
+
+编辑 `.env`。示例假定游戏容器和面板在同一台主机，浏览器从内网访问。把地址、允许的网段和[游戏网络名](docs/deployment.md#docker-network)换成你的实际值。替换已有同名变量，每项只保留一行，其余保留默认值。
+
+```dotenv
+BIND_ADDRESS=192.168.1.20
+PANEL_PORT=18080
+PUBLIC_BASE_URL=http://192.168.1.20:18080
+CLIENT_CIDRS=192.168.1.0/24
+GAME_NETWORK=palworld_default
+COMPOSE_FILE=compose.yaml:deploy/compose.game-network.yaml
+```
+
+- 游戏在另一台机器或用宿主网络时，不设 `GAME_NETWORK`，保留 `COMPOSE_FILE=compose.yaml`，在网页填写面板能访问的私网地址。
+- 远程访问可选 [HTTPS、反向代理、SSH 隧道或公网 HTTP](docs/deployment.md#access)。更换访问方式只需调整入口参数。
+- 需要自动恢复、RCON、配置和日志管理时，先按 [Pal Guard 指南](docs/host.md)接入本机通道。只使用 REST 可以跳过。
+
+## 3. 启动并打开网页
 
 ```sh
 docker compose config --quiet
@@ -22,28 +43,8 @@ docker compose ps
 docker compose exec -T pal-console /pal-console claim
 ```
 
-若希望从另一台机器直接通过公网 HTTP 管理，修改 `.env` 中的以下选项并替换示例 IP。公网 HTTP 不加密，建议长期管理使用 HTTPS。不要在公网 HTTP 上传递长期密钥。
+等面板启动后再执行最后一条命令。复制输出的认领码，打开 `PUBLIC_BASE_URL` 对应的网页，按[首次使用教程](README.md#claim)创建面板账号。游戏密码和插件令牌只在网页录入。
 
-```dotenv
-BIND_ADDRESS=203.0.113.20
-PANEL_PORT=18180
-PUBLIC_BASE_URL=http://203.0.113.20:18180
-PANEL_TRANSPORT=http
-ALLOW_PUBLIC_HTTP=true
-CLIENT_CIDRS=198.51.100.42/32
-```
+使用项目管理界面时，可以在同一目录执行 `docker compose config`，把解析后的 YAML 用作该项目的配置，确认挂载目录和端口再启动。这样也适用于界面不读取 `.env` 或只允许导入单个 YAML 的情况。图形界面已启动项目时，跳过上面的启动命令。镜像没有 Shell。使用界面的「执行命令」功能时，指定可执行文件 `/pal-console` 和参数 `claim`，也可在 Docker 主机执行 `docker exec 实际容器名 /pal-console claim`。
 
-## 群晖
-
-首次使用请下载[完整离线包](https://github.com/shinycheng/pal-console/releases/download/0.4.0-rc.1/pal-console-0.4.0-rc.1-linux-amd64.zip)。
-
-1. 在 Container Manager 的“映像”上传 `pal-console-0.4.0-rc.1-linux-amd64.tar.gz`。若使用命令行可执行上方的 `docker image load`。
-2. 在目标卷准备面板专用目录，允许 UID/GID 10001 写入。建议把私有数据放在单独的非共享路径。
-3. 在“项目”中新建单服务项目，同机接入已有游戏网络时可直接采用 [DSM 模板](deploy/compose.synology.yaml)，先替换地址、网段、卷号和网络名。若 DSM 不加载 `.env`，将端口和变量直接改为实际固定值。内网部署使用群晖真实内网地址与自选端口，不做路由转发。确认挂载源是刚准备的专用目录。
-4. 容器启动后，通过 SSH 在该项目目录执行 `sudo docker compose exec -T pal-console /pal-console claim`。该命令只为未认领实例生成一枚 15 分钟有效的凭证。面板镜像没有 Shell。
-
-取得认领码后打开面板，按[网页图文教程](README.md#claim)填写认领码、创建账号并连接游戏服。已经取得认领码时可跳过教程中的取码命令。
-
-需要本机自动恢复、RCON、插件文件及日志时，请按 [Pal Guard 步骤](docs/host.md)启用。ZIP 内的 `pal-guard-linux-amd64` 是单独的 Linux 可执行文件，不能导入 Docker 映像列表。已有旧版可保留原数据卷升级。
-
-[部署细节](docs/deployment.md) · [操作手册](docs/usage.md) · [接口](docs/api.md) · [维护与故障处理](docs/recovery.md)
+[网络和访问参数](docs/deployment.md) · [权限和守护](docs/host.md) · [常见问题](docs/recovery.md)

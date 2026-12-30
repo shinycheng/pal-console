@@ -88,7 +88,7 @@ func ValidText(s string) bool {
 	return s != "" && s == strings.TrimSpace(s) && len([]rune(s)) <= 200 && strings.Count(s, "\n") <= 5 && Clean(strings.ReplaceAll(s, "\n", " "), 200) == strings.ReplaceAll(s, "\n", " ")
 }
 func (p *Options) valid(npc bool) bool {
-	if p == nil || math.Abs(p.X) > 1000000 || math.Abs(p.Y) > 1000000 || math.Abs(p.Z) > 1000000 || len(p.DisableStatuses) > 24 || npc && (len(p.DisableStatuses) > 0 || p.DisableDamageMeter) {
+	if p == nil || !(math.Abs(p.X) <= 1000000 && math.Abs(p.Y) <= 1000000 && math.Abs(p.Z) <= 1000000) || len(p.DisableStatuses) > 24 || npc && (len(p.DisableStatuses) > 0 || p.DisableDamageMeter) {
 		return false
 	}
 	for _, x := range p.DisableStatuses {
@@ -212,6 +212,8 @@ func (c *Client) Advanced(ctx context.Context, user string, l Line, private Secu
 	if status != OK {
 		return outcome(status)
 	}
+	// call rejects explicit failure for every endpoint. These specific
+	// endpoints report success by object or count, without a Success field.
 	ok := r.Success
 	note := "插件已确认"
 	switch l.Kind {
@@ -258,7 +260,7 @@ func (c *Client) Advanced(ctx context.Context, user string, l Line, private Secu
 	return Result{"ok", note}
 }
 func (c *Client) GrantRelic(ctx context.Context, user string, l Line) Result {
-	if !ValidAccount(user) || !slices.Contains(Relics, l.ID) || l.Amount < 1 {
+	if !ValidAccount(user) || l.Kind != Relic || !slices.Contains(Relics, l.ID) || !validCommand(l) {
 		return outcome(Invalid)
 	}
 	var r struct {

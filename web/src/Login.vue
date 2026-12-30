@@ -6,6 +6,12 @@ import Landscape from './Landscape.vue'
 import { api, boot, init, clipboard, message, error } from './api'
 type Step = 'claim' | 'login' | 'otp' | 'recovery'
 const step = ref<Step>(boot.value?.initialized ? 'login' : 'claim')
+const compose = ref(false)
+const claimCommand = computed(() =>
+  compose.value
+    ? 'docker compose exec -T pal-console /pal-console claim'
+    : 'docker exec pal-console /pal-console claim',
+)
 const account = ref(''),
   password = ref(''),
   invite = ref(''),
@@ -110,11 +116,36 @@ async function send() {
         </p>
         <template v-if="step === 'claim' || step === 'login'">
           <div v-if="step === 'claim' && !boot?.initialized" class="code-tip">
-            <p>在面板容器终端执行以下命令，获取 15 分钟内有效的认领码。</p>
-            <button class="code-copy" type="button" @click="clipboard('/pal-console claim')">
-              <code>/pal-console claim</code>
+            <p>在 Docker 主机上获取认领码，15 分钟内有效。</p>
+            <div class="pc-switches" role="group" aria-label="面板启动方式">
+              <button
+                type="button"
+                :aria-pressed="!compose"
+                :class="{ selected: !compose }"
+                @click="compose = false"
+              >
+                docker run
+              </button>
+              <button
+                type="button"
+                :aria-pressed="compose"
+                :class="{ selected: compose }"
+                @click="compose = true"
+              >
+                Docker Compose
+              </button>
+            </div>
+            <button
+              class="code-copy"
+              type="button"
+              aria-label="复制认领命令"
+              @click="clipboard(claimCommand)"
+            >
+              <code>{{ claimCommand }}</code>
               <Copy />
             </button>
+            <small v-if="compose">在面板的 Compose 项目目录执行。</small>
+            <small v-else>容器改过名时，替换命令中的第一个 pal-console。</small>
           </div>
           <label v-if="step === 'claim'">
             {{ boot?.initialized ? '邀请或主机恢复凭证' : '一次性认领码' }}

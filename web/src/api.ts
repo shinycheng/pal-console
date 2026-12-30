@@ -74,7 +74,14 @@ export function lineNote(l: Line) {
         .filter(Boolean)
         .join(' · ')
     : ''
-  return [l.id, extra, l.level ? 'Lv.' + l.level : '', l.text, l.kind === 'egg' ? l.species : '']
+  return [
+    l.id,
+    l.kind === 'summonPal' ? l.file : '',
+    extra,
+    l.level ? 'Lv.' + l.level : '',
+    l.text,
+    l.kind === 'egg' ? l.species : '',
+  ]
     .filter(Boolean)
     .join(' · ')
 }

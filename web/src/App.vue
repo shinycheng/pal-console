@@ -359,7 +359,11 @@ const newSite = () => go('servers')
           <LoaderCircle class="spin" />
           等待数据
         </div>
-        <component v-else :is="view[page]" :key="page + activeID + (site?.revision || 0)" />
+        <component
+          v-else
+          :is="view[page]"
+          :key="[page, activeID, site?.world, site?.revision, owner].join(':')"
+        />
         <footer class="footnote">
           <span>Pal Console　{{ boot.version }}</span>
           <span v-if="site?.active">

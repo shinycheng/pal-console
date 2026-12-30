@@ -170,7 +170,14 @@ func TestExclusiveWorldAndStaleMarker(t *testing.T) {
 	marker := filepath.Join(d, "world_save_bak")
 	os.Mkdir(marker, 0700)
 	for _, name := range []string{"Level.sav", "LevelMeta.sav"} {
-		os.WriteFile(filepath.Join(d, name), make([]byte, 32), 0600)
+		path := filepath.Join(d, name)
+		if err := os.WriteFile(path, make([]byte, 32), 0600); err != nil {
+			t.Fatal(err)
+		}
+		at := now.Add(-5 * time.Second)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !x.inspect(now).ActiveWriter {
 		t.Fatal("recent marker ignored")
@@ -202,5 +209,225 @@ func TestNoWorldZeroFieldsAndBusyPlayers(t *testing.T) {
 	}
 	if classify("", i, m, 0, false, d).State != uncertain {
 		t.Fatal("failed probe")
+	}
+}
+
+func TestGameOptionsReadOnlyActiveRecord(t *testing.T) {
+	const header = "[/Script/Pal.PalGameWorldSettings]\n"
+	const good = `OptionSettings=(AdminPassword="demo,(valid)",ServerPassword="join",RESTAPIEnabled=TRUE,RESTAPIPort=8213,RCONEnabled=True,RCONPort=25576)`
+	const commented = "; " + good + "\n# " + good + "\n// " + good + "\n"
+	for _, prefix := range []string{header, header + commented, "\uFEFF[/unrelated]\n" + good + "\n[/Script/Pal.PalGameWorldSettings]\r\n"} {
+		admin, port, rcon, err := gameSettings([]byte(prefix+good+" ; ignored"), true)
+		if err != nil || admin != "demo,(valid)" || port != 8213 || rcon != 25576 {
+			t.Fatal("active settings were not detected", err)
+		}
+	}
+	for _, body := range []string{
+		commented,
+		good + "\n" + good, "[/other]\n" + good,
+		`OptionSettings=(AdminPassword="demo",ServerPassword="",RESTAPIEnabled=True)`,
+		`OptionSettings=(AdminPassword="",ServerPassword="demo",RESTAPIEnabled=True)`,
+		`OptionSettings=(AdminPassword="demo",ServerPassword="demo",RESTAPIEnabled=False)`,
+		`OptionSettings=(AdminPassword="demo",ServerPassword="demo",ServerDescription="x,RESTAPIEnabled=True")`,
+		`OptionSettings=(AdminPassword="demo",RESTAPIEnabled=True,Others=(ServerPassword="nested"))`,
+		`OptionSettings=(AdminPassword="demo",ServerPassword="x",ServerPassword="",RESTAPIEnabled=True)`,
+	} {
+		if _, _, _, err := gameSettings([]byte(header+commented+body), true); err == nil {
+			t.Error("accepted incomplete or ambiguous private settings")
+		}
+	}
+	for _, bad := range []string{good, ";" + header + good, "#" + header + good, header + `OptionSettings=(AdminPassword="a""b",RESTAPIEnabled=True)`} {
+		if _, _, _, err := gameSettings([]byte(bad), false); err == nil {
+			t.Fatal("malformed or missing active section")
+		}
+	}
+	escaped := header + `OptionSettings=(AdminPassword="a\"b\\c",ServerPassword="join",RESTAPIEnabled=True,RCONEnabled=False,RCONPort=0)`
+	if pw, _, rp, err := gameSettings([]byte(escaped), true); err != nil || pw != `a"b\c` || rp != 0 {
+		t.Fatal("escaped credentials or disabled RCON", err)
+	}
+	const minimal = header + `OptionSettings=(AdminPassword="demo",RESTAPIEnabled=True`
+	_, port, rcon, err := gameSettings([]byte(minimal+")"), false)
+	if err != nil || port != 8212 || rcon != 0 {
+		t.Fatal(port, rcon, err)
+	}
+	for _, key := range []string{"RESTAPIPort", "RCONPort"} {
+		for _, value := range []string{"", "0", "-80", "65536", "182122", "000001", "8212.3", "82oops"} {
+			if _, _, _, err := gameSettings([]byte(minimal+",RCONEnabled=True,"+key+"="+value+")"), false); err == nil {
+				t.Error("invalid port accepted", key, value)
+			}
+		}
+	}
+}
+
+func TestInstallSteamLibrary(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "source"), filepath.Join(dir, "target")
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(src, "complete")
+	for _, kind := range []string{"missing", "empty", "broken-link", "cycle", "existing"} {
+		if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		want := "complete"
+		switch kind {
+		case "empty":
+			write(dst, "")
+		case "cycle":
+			if err := os.Symlink(dst, dst); err != nil {
+				t.Fatal(err)
+			}
+		case "broken-link":
+			if err := os.Symlink(filepath.Join(dir, "missing"), dst); err != nil {
+				t.Fatal(err)
+			}
+		case "existing":
+			write(dst, "existing")
+			want = "existing"
+		}
+		if err := ensureSteam(src, dst); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(dst); err != nil || string(b) != want {
+			t.Fatal(kind, err)
+		}
+	}
+	write(src, "")
+	write(dst, "")
+	if ensureSteam(src, dst) == nil {
+		t.Fatal("empty source used")
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 2 {
+		t.Fatal("unexpected temporary file or link target", err)
+	}
+}
+
+func TestSlowCommitAndClockSkew(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	x := &instance{dir: t.TempDir()}
+	write := func(name string, at time.Time) {
+		t.Helper()
+		path := filepath.Join(x.dir, name)
+		if err := os.WriteFile(path, make([]byte, 32), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := now.Add(-151 * time.Second)
+	write("Level.sav", commit)
+	write("LevelMeta.sav", commit)
+	write("Level.sav.new_tmp", now.Add(-120*time.Second))
+	if d := x.inspect(now); !d.ActiveWriter || d.TempAge != 120 || d.idle() || d.canRecover() {
+		t.Fatal("pending after 90s", d)
+	}
+	write("Level.sav.new_tmp", now.Add(time.Minute))
+	if d := x.inspect(now); d.TempAge != 0 || d.idle() {
+		t.Fatal("clock skew used absent marker", d)
+	}
+	write("Level.sav.new_tmp", commit)
+	if d := x.inspect(now); d.idle() {
+		t.Fatal("equal time does not prove commit", d)
+	}
+	write("Level.sav.new_tmp", commit.Add(-100*time.Millisecond))
+	if d := x.inspect(now); d.idle() || d.canRecover() {
+		t.Fatal("a pending .new_tmp is not a backup", d)
+	}
+	if err := os.Remove(filepath.Join(x.dir, "Level.sav.new_tmp")); err != nil {
+		t.Fatal(err)
+	}
+	bak := filepath.Join(x.dir, "world_save_bak")
+	if err := os.Mkdir(bak, 0700); err != nil {
+		t.Fatal(err)
+	}
+	previous := commit.Add(-100 * time.Millisecond)
+	if err := os.Chtimes(bak, previous, previous); err != nil {
+		t.Fatal(err)
+	}
+	if d := x.inspect(commit.Add(4 * time.Second)); !d.idle() {
+		t.Fatal("older backup blocked both newer files", d)
+	}
+	write("LevelMeta.sav", now.Add(-time.Second))
+	if d := x.inspect(now); d.canRecover() {
+		t.Fatal("one file updated recently", d)
+	}
+}
+
+func TestStaleBackupOnlyInExplicitRecovery(t *testing.T) {
+	x := &instance{dir: t.TempDir()}
+	now := time.Now()
+	for _, name := range []string{"Level.sav", "LevelMeta.sav"} {
+		if err := os.WriteFile(filepath.Join(x.dir, name), make([]byte, 32), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(x.dir, "world_save_bak"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if d := x.inspect(now.Add(3 * time.Minute)); d.idle() || !d.canRecover() {
+		t.Fatal("unloaded backup classification", d)
+	}
+	if err := os.Mkdir(filepath.Join(x.dir, "world_save_temp"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if d := x.inspect(now.Add(3 * time.Minute)); d.idle() || d.canRecover() {
+		t.Fatal("possible writer with backup", d)
+	}
+}
+func TestGuardUDPPort(t *testing.T) {
+	t.Setenv("PAL_GUARD_UDP", "8211")
+	if port, err := gamePort("-port=8215", "-publicport=18080"); err != nil || port != 8215 {
+		t.Fatal(port, err)
+	}
+	if port, err := gamePort("-publicport=18080"); err != nil || port != 8211 {
+		t.Fatal(port, err)
+	}
+	if _, err := gamePort("-port=8211", "-port=8215"); err == nil {
+		t.Fatal("ambiguous ports")
+	}
+	for _, v := range []string{"0", "-1", "1x", "8211/udp", "65536", "000001"} {
+		t.Setenv("PAL_GUARD_UDP", v)
+		if _, err := gamePort(); err == nil {
+			t.Fatal(v)
+		}
+	}
+	for v, want := range map[string]int{"": 8211, "65535": 65535, "18081": 18081} {
+		t.Setenv("PAL_GUARD_UDP", v)
+		if p, err := gamePort(); err != nil || p != want {
+			t.Fatal(v, p, err)
+		}
+	}
+}
+func TestNoAdditionalSaveDuringPendingCommit(t *testing.T) {
+	p := policy{seen: true}
+	s := sample{State: stalled, Usable: true}
+	d := diskState{Present: true, Age: 210, TempAge: 100, ActiveWriter: true}
+	for n := 0; n < 6; n++ {
+		if p.decide(s, time.Hour, d) != "" {
+			t.Fatal("write with pending files")
+		}
+	}
+	d.TempAge = -1
+	d.ActiveWriter = false
+	if p.decide(s, time.Hour, d) != "resync" {
+		t.Fatal("expected one resync")
+	}
+	d.TempAge = 120
+	d.ActiveWriter = true
+	for n := 0; n < 6; n++ {
+		if p.decide(s, time.Hour, d) != "" {
+			t.Fatal("duplicated a slow write")
+		}
+	}
+	d.TempAge = -1
+	d.ActiveWriter = false
+	if p.decide(s, time.Hour, d) != "" {
+		t.Fatal("replayed after unverified save")
 	}
 }

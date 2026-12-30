@@ -15,8 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -37,10 +37,6 @@ const (
 
 var rxID = regexp.MustCompile("^[0-9A-Fa-f]{32}$")
 var worldRx = regexp.MustCompile(`(?im)^[ \t]*DedicatedServerName[ \t]*=[ \t]*"?([0-9a-f]{32})"?[ \t]*\r?$`)
-var passRx = regexp.MustCompile(`(?:^|[,(])\s*AdminPassword\s*=\s*"([^"\r\n]+)"`)
-var joinRx = regexp.MustCompile(`(?:^|[,(])\s*ServerPassword\s*=\s*"([^"\r\n]+)"`)
-var restRx = regexp.MustCompile(`(?i)\bRESTAPIPort\s*=\s*([0-9]{1,5})\b`)
-var rconRx = regexp.MustCompile(`(?i)\bRCONPort\s*=\s*([0-9]{1,5})\b`)
 
 type instance struct {
 	world, dir, api, admin, mod string
@@ -48,23 +44,12 @@ type instance struct {
 	rconPort                    int
 }
 
-func localPort(rx *regexp.Regexp, b []byte, def int) (int, error) {
-	m := rx.FindSubmatch(b)
-	if len(m) == 0 {
-		return def, nil
-	}
-	n, e := strconv.Atoi(string(m[1]))
-	if e != nil || n < 1 || n > 65535 {
-		return 0, errors.New("invalid local port")
-	}
-	return n, nil
-}
 func readInstance() (*instance, error) {
 	b, e := os.ReadFile(configDir + "/GameUserSettings.ini")
 	if e != nil {
 		return nil, e
 	}
-	id := worldRx.FindAllSubmatch(b, -1)
+	id := worldRx.FindAllSubmatch(bytes.TrimPrefix(b, []byte("\uFEFF")), -1)
 	if len(id) != 1 || strings.Trim(string(id[0][1]), "0") == "" {
 		return nil, errors.New("expected one existing world")
 	}
@@ -76,25 +61,11 @@ func readInstance() (*instance, error) {
 	if e != nil {
 		return nil, e
 	}
-	passwd := passRx.FindAllSubmatch(b, -1)
-	if len(passwd) != 1 || !regexp.MustCompile(`(?i)\bRESTAPIEnabled\s*=\s*true\b`).Match(b) {
-		return nil, errors.New("need game REST and one admin password")
-	}
-	if os.Getenv("PAL_REQUIRE_JOIN_PASSWORD") == "true" && !joinRx.Match(b) {
-		return nil, errors.New("expected existing private join password")
-	}
-	port, e := localPort(restRx, b, 8212)
+	admin, port, rp, e := gameSettings(b, os.Getenv("PAL_REQUIRE_JOIN_PASSWORD") == "true")
 	if e != nil {
 		return nil, e
 	}
-	rp, e := localPort(rconRx, b, 25575)
-	if e != nil {
-		return nil, e
-	}
-	if !regexp.MustCompile(`(?i)\bRCONEnabled\s*=\s*true\b`).Match(b) {
-		rp = 0
-	}
-	x := &instance{world: strings.ToLower(string(id[0][1])), dir: dir, admin: string(passwd[0][1]), api: fmt.Sprintf("http://127.0.0.1:%d/v1/api/", port), rconPort: rp}
+	x := &instance{world: strings.ToLower(string(id[0][1])), dir: dir, admin: admin, api: fmt.Sprintf("http://127.0.0.1:%d/v1/api/", port), rconPort: rp}
 	x.client = &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 16384}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if pin := os.Getenv("PALDEFENDER_SHA256"); pin != "" {
 		x.mod = gameBin + "/PalDefender.so"
@@ -129,34 +100,82 @@ func prepare() error {
 			return err
 		}
 	}
-	steam := gameBin + "/steamclient.so"
-	if st, err := os.Stat(steam); err != nil || st.Size() == 0 {
-		src, e := os.Open(pal + "/linux64/steamclient.so")
-		if e != nil {
-			return e
+	return ensureSteam(pal+"/linux64/steamclient.so", gameBin+"/steamclient.so")
+}
+
+// Never expose a partial library. A missing path, a dangling link and an
+// empty file can be repaired without writing through a symbolic link.
+func ensureSteam(source, target string) error {
+	st, err := os.Lstat(target)
+	if err == nil && st.Mode()&os.ModeSymlink != 0 {
+		// A broken or cyclic link can be replaced as a directory entry. Do
+		// not write to its target, even if the target is inaccessible.
+		st, err = os.Stat(target)
+		if errors.Is(err, syscall.ELOOP) || os.IsPermission(err) {
+			err = os.ErrNotExist
 		}
-		defer src.Close()
-		dst, e := os.OpenFile(steam, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0700)
-		if e != nil {
-			return e
-		}
-		_, e = io.Copy(dst, src)
-		ec := dst.Close()
-		if e != nil {
-			os.Remove(steam)
-			return e
-		}
-		return ec
 	}
-	return nil
+	if err == nil {
+		if !st.Mode().IsRegular() {
+			return errors.New("invalid steam library destination")
+		}
+		if st.Size() > 0 {
+			return nil
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	src, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return errors.New("invalid steam library source")
+	}
+	dst, err := os.CreateTemp(filepath.Dir(target), ".steamclient-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(dst.Name())
+	n, err := io.Copy(dst, src)
+	if err == nil && n != info.Size() {
+		err = io.ErrUnexpectedEOF
+	}
+	if err == nil {
+		err = dst.Chmod(0700)
+	}
+	if err == nil {
+		err = dst.Sync()
+	}
+	if closeErr := dst.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(dst.Name(), target)
 }
 
 type diskState struct {
 	Present      bool
 	Age          int64
 	ActiveWriter bool
+	RecentChange bool
 	Level, Meta  int64
 	TempAge      int64
+}
+
+// A save or an ordinary stop requires a verified pair and no pending files.
+func (d diskState) idle() bool {
+	return d.Present && !d.ActiveWriter && d.TempAge < 0
+}
+
+// The game sometimes leaves world_save_bak after an unloaded world. Only
+// this recovery path may tolerate an old backup marker, never a pending write.
+func (d diskState) canRecover() bool {
+	return d.Present && !d.ActiveWriter && !d.RecentChange && d.Age >= 90 && (d.TempAge < 0 || d.TempAge >= 90)
 }
 
 func (x *instance) inspect(now time.Time) diskState {
@@ -171,31 +190,36 @@ func (x *instance) inspect(now time.Time) diskState {
 			continue
 		}
 		*v.t = f.ModTime().UnixNano()
-		st.Age = max(st.Age, int64(now.Sub(f.ModTime())/time.Second))
+		age := max(int64(0), int64(now.Sub(f.ModTime())/time.Second))
+		st.Age = max(st.Age, age)
+		st.RecentChange = st.RecentChange || age < 90
 	}
 	for _, n := range []string{"world_save_bak", "world_save_temp", "Level.sav.new_tmp", "LevelMeta.sav.new_tmp"} {
 		fi, e := os.Lstat(filepath.Join(x.dir, n))
 		if e != nil {
 			if !os.IsNotExist(e) {
 				st.ActiveWriter = true
+				st.Present = false
 			}
 			continue
 		}
-		age := int64(now.Sub(fi.ModTime()) / time.Second)
+		age := max(int64(0), int64(now.Sub(fi.ModTime())/time.Second))
+		// Compare unrounded times. A marker can precede both committed files
+		// by milliseconds. Never delete game-owned paths or trust future dates.
+		if n == "world_save_bak" && fi.IsDir() && st.Present && fi.ModTime().UnixNano() < min(st.Level, st.Meta) &&
+			max(st.Level, st.Meta) <= now.Add(-2*time.Second).UnixNano() {
+			continue
+		}
 		if st.TempAge < 0 || age < st.TempAge {
 			st.TempAge = age
 		}
-		if age < 90 {
+		if age < 90 || n != "world_save_bak" || !fi.IsDir() {
 			st.ActiveWriter = true
 		}
-		// Never delete game-owned scratch paths. After a later two-file commit,
-		// an old, unchanged scratch directory is no longer a write in progress.
-	}
-	if st.TempAge >= 90 && st.Present && st.TempAge > st.Age+2 {
-		st.TempAge = -1
 	}
 	return st
 }
+
 func (x *instance) request(ctx context.Context, path string, out any) bool {
 	var r *http.Request
 	var e error
@@ -304,7 +328,7 @@ func (x *instance) validBeforeWrite(ctx context.Context, requireEmpty bool) (dis
 	for j := 0; j < maxAttempts; j++ {
 		s := x.probe(ctx)
 		d := x.inspect(time.Now())
-		if s.Usable && d.Present && !d.ActiveWriter && d.TempAge < 0 && (!requireEmpty || s.Online == 0 && d.Age > 150) {
+		if s.Usable && d.idle() && (!requireEmpty || s.Online == 0 && d.Age > 150) {
 			return d, true
 		}
 		if s.State == noWorld || s.State == mismatch || s.State == missing || ctx.Err() != nil {

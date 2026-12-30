@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { relicNames } from './model'
 const props = defineProps<{ data?: Record<string, string> | null; title: string; expanded?: boolean }>()
 const q = ref(''),
   take = ref(42)
+watch(
+  () => props.data,
+  () => {
+    q.value = ''
+    take.value = 42
+  },
+)
 const names: Record<string, string> = {
   ...relicNames,
   Gender: '性别',
@@ -40,6 +47,14 @@ const names: Record<string, string> = {
   slot: '格位',
   base_camp_slot_index: '据点格位',
   SkinId: '皮肤',
+  skin_id: '皮肤',
+  phisical_health: '健康状态',
+  physical_health: '健康状态',
+  worker_sick: '生病状态',
+  imported: '导入角色',
+  san: 'SAN 值',
+  active_skills: '主动技能',
+  learnt_skills: '已掌握技能',
   UniqueNPCID: 'NPC 编号',
   current: '已用',
   max: '容量',
@@ -91,7 +106,7 @@ const shown = computed(() =>
     </summary>
     <div class="stack tight">
       <input
-        v-if="all.length > 12"
+        v-if="all.length > 12 || q"
         type="search"
         placeholder="筛选字段、名称或 ID"
         v-model="q"

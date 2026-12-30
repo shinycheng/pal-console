@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 case "$(uname -s)" in Linux) ;; *) echo "Requires a local Linux Docker daemon and bridge" >&2; exit 2;; esac
-image=pal-console:0.4.0-rc.1
+image=pal-console:0.4.0-rc.2
 docker image inspect "$image" >/dev/null
 tmp=$(mktemp -d)
 label=pc-qa-$(basename "$tmp" | tr '.' '-')

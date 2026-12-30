@@ -147,6 +147,19 @@ func (o *Order) receipts(db queryer) error {
 	}
 	return nil
 }
+
+// Template-backed actions use the same approval and budget as direct templates.
+func usesTemplate(l up.Line) bool {
+	return (l.Kind == up.Egg || l.Kind == up.Spawn) && l.File != ""
+}
+
+func allowedLine(s Server, u User, l up.Line) bool {
+	allowed := func(kind string) bool {
+		return u.can(kind) && has(s.Scopes, kind) && s.Has[requiredKey(kind)]
+	}
+	return allowed(l.Kind) && (!usesTemplate(l) || allowed(up.Template) && s.Limits[up.Template].valid())
+}
+
 func checkPolicy(s Server, u User, p Payload, snap *snapshot) error {
 	if !s.Active || !u.access(s.ID, s.World) {
 		return forbidden
@@ -158,7 +171,7 @@ func checkPolicy(s Server, u User, p Payload, snap *snapshot) error {
 		return conflict("请重新选择当前版本的奖励")
 	}
 	for _, l := range p.Lines {
-		if !u.can(l.Kind) || !has(s.Scopes, l.Kind) || !s.Has[requiredKey(l.Kind)] {
+		if !allowedLine(s, u, l) {
 			return forbidden
 		}
 		if !s.Limits[l.Kind].valid() {
@@ -171,9 +184,6 @@ func checkPolicy(s Server, u User, p Payload, snap *snapshot) error {
 			if !s.Paired || !snap.PluginSupported || snap.Codes["roster"] != up.OK || snap.Count == nil {
 				return conflict("当前无法交叉验证两份玩家名单或站点未配对")
 			}
-		}
-		if l.Kind == up.Egg && l.File != "" && (!u.can(up.Template) || !has(s.Scopes, up.Template)) {
-			return forbidden
 		}
 	}
 	return nil
@@ -270,7 +280,7 @@ const budgetCTE = `WITH active AS (
  AND (o.confirmed>=? OR l.state IN ('unknown','queued','sending'))),
  billed AS (SELECT kind,ref,subject,amount,actor FROM active
  UNION ALL SELECT 'template',ref,json_extract(detail,'$.file'),amount,actor FROM active
- WHERE kind='egg' AND coalesce(json_extract(detail,'$.file'),'')<>'') `
+ WHERE kind IN ('egg','summonPal') AND coalesce(json_extract(detail,'$.file'),'')<>'') `
 
 func quotas(db queryer, s Server, actor string, p Payload, now int64) error {
 	if err := guardUnresolved(db, s, p); err != nil {
@@ -282,10 +292,10 @@ func quotas(db queryer, s Server, actor string, p Payload, now int64) error {
 		player, item map[string]int64
 	}
 	totals := map[string]*amount{}
-	// A template-backed egg consumes both egg and template budgets.
+	// Template-backed eggs and summons also consume the shared template budget.
 	lines := slices.Clone(p.Lines)
 	for _, l := range p.Lines {
-		if l.Kind == up.Egg && l.File != "" {
+		if usesTemplate(l) {
 			lines = append(lines, up.Line{Kind: up.Template, File: l.File, Amount: l.Amount})
 		}
 	}
@@ -499,7 +509,7 @@ func currentPolicy(db queryer, o Order, requireSession bool) error {
 		return forbidden
 	}
 	for _, l := range o.Payload.Lines {
-		if !u.can(l.Kind) || !has(s.Scopes, l.Kind) || !s.Has[requiredKey(l.Kind)] || !s.Limits[l.Kind].valid() || l.Kind == up.Egg && l.File != "" && (!u.can(up.Template) || !has(s.Scopes, up.Template) || !s.Limits[up.Template].valid()) {
+		if !allowedLine(s, u, l) || !s.Limits[l.Kind].valid() {
 			return forbidden
 		}
 	}

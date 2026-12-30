@@ -155,7 +155,7 @@ func (a *App) validateContext(ctx context.Context, s Server, l up.Line) error {
 		if e != nil || op.Job == nil || op.Job.ReadOnly() || !s.Demo && !localAllowed(s) {
 			return forbidden
 		}
-		if l.Kind == up.Settings && !s.Demo {
+		if l.Kind == up.Settings {
 			check := *op.Job
 			check.Action = "check-write"
 			answer := a.local(ctx, s, check, "")

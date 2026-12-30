@@ -1,9 +1,7 @@
 package sim
 
 import (
-	"crypto/sha256"
-	"encoding/json"
-	"fmt"
+	"io/fs"
 	"palconsole/internal/ops"
 	"sort"
 	"strings"
@@ -20,7 +18,6 @@ func (s *Server) Local(j ops.Job, user string) ops.Reply {
 			"templates/Example.json": []byte(`{"PalID":"SheepBall","Level":10}`),
 		}
 	}
-	rev := func(v []byte) string { return fmt.Sprintf("%x", sha256.Sum256(v)) }
 	key := j.Category + "/" + j.Name
 	switch j.Action {
 	case "commands":
@@ -39,17 +36,25 @@ func (s *Server) Local(j ops.Job, user string) ops.Reply {
 		return ops.OK(out)
 	case "document":
 		if raw, ok := s.localDocs[key]; ok {
-			return ops.OK(ops.Resource{Name: j.Name, Category: j.Category, Data: json.RawMessage(raw), Revision: rev(raw)})
+			return ops.Document(j, raw)
 		}
-	case "write":
-		if !j.ValidFile() {
-			return ops.Refuse("文档格式不正确")
+	case "check-write", "write":
+		dry := j.Action == "check-write"
+		j.Action = "write"
+		data, err := ops.PrepareDocument(j, func(category, name string) ([]byte, error) {
+			b, ok := s.localDocs[category+"/"+name]
+			if !ok {
+				return nil, fs.ErrNotExist
+			}
+			return b, nil
+		})
+		if err != nil {
+			return ops.Refuse(err.Error())
 		}
-		b, exists := s.localDocs[key]
-		if exists && rev(b) != j.Revision || !exists && j.Revision != "new" {
-			return ops.Refuse("演练配置已变化")
+		if dry {
+			return ops.OK(true)
 		}
-		s.localDocs[key] = j.Data
+		s.localDocs[key] = data
 		return ops.Reply{Result: "ok", Note: "已保存演练文档"}
 	case "rcon":
 		_, sp, e := ops.Build(j, user)

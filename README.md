@@ -8,29 +8,31 @@
 - **游戏服务器**已运行并开启原版 REST API，准备好游戏管理员密码。
 - **PalDefender** 已加载并开启插件 REST API，准备好[插件读取令牌](docs/paldefender.md#read)。面板需能访问这两个接口。
 
-下载 [Linux amd64 面板镜像](https://github.com/shinycheng/pal-console/releases/download/0.4.0-rc.1/pal-console-0.4.0-rc.1-linux-amd64.tar.gz) 到面板主机。以下以同机 Docker、内网访问为例。在下载目录执行前，把两处 `192.168.1.20` 换成主机内网 IP，`palworld_default` 换成[游戏容器的网络名](docs/deployment.md#docker-network)。
+下载 [Linux amd64 面板镜像](https://github.com/shinycheng/pal-console/releases/download/0.4.0-rc.2/pal-console-0.4.0-rc.2-linux-amd64.tar.gz) 到面板主机。群晖和 VPS 使用同一条启动命令。下面以同机容器、内网访问为例。在下载目录执行前，把两处 `192.168.1.20` 换成主机内网 IP，`palworld_default` 换成[游戏容器的网络名](docs/deployment.md#docker-network)。游戏在另一台主机时，删除 `--network` 这一行。
 
 ```sh
-docker load -i pal-console-0.4.0-rc.1-linux-amd64.tar.gz
+docker load -i pal-console-0.4.0-rc.2-linux-amd64.tar.gz
 docker run -d --name pal-console --restart unless-stopped \
   --network palworld_default \
   -p 192.168.1.20:18080:8080 \
   -e PUBLIC_BASE_URL=http://192.168.1.20:18080 \
-  -v pal-console-data:/data pal-console:0.4.0-rc.1
+  -v pal-console-data:/data pal-console:0.4.0-rc.2
 ```
 
-浏览器打开 **`http://192.168.1.20:18080/`**，IP 与上面保持一致。HTTP 仅建议在可信内网使用。[跨主机与 VPS 公网访问](docs/deployment.md#docker-network) · [群晖项目安装](INSTALL.md#群晖) · [完整离线包与校验](https://github.com/shinycheng/pal-console/releases/tag/0.4.0-rc.1)
+浏览器打开 **`http://192.168.1.20:18080/`**，IP 与上面保持一致。HTTP 仅建议在可信内网使用。[Docker Compose 安装](INSTALL.md) · [内网和公网访问](docs/deployment.md#access) · [完整离线包与校验](https://github.com/shinycheng/pal-console/releases/tag/0.4.0-rc.2)
 
 <a id="claim"></a>
 ## 1. 认领你的管理台
 
 即使已经是游戏管理员，首次使用也要单独创建一个面板账号。**只有第一格的认领码需要从服务器取得，另外两格由你自己设置。**
 
-在面板主机的终端执行下方命令。容器改过名时，替换第一个 `pal-console`。如果已打开群晖的容器终端，直接执行 `/pal-console claim` 即可。
+在认领页点 **docker run** 或 **Docker Compose**，点复制按钮，把命令粘贴到 **Docker 主机的终端**运行。镜像没有 Shell。用上面两条命令启动的用户执行下列命令，改过容器名时替换第一个 `pal-console`。
 
 ```sh
 docker exec pal-console /pal-console claim
 ```
+
+使用 Compose 时，请在面板项目目录改用 `docker compose exec -T pal-console /pal-console claim`。
 
 | 网页上的字段 | 怎么填 |
 | --- | --- |
@@ -65,7 +67,7 @@ docker exec pal-console /pal-console claim
 <a id="upstream"></a>
 ### 填写两个地址
 
-下图用 `palworld-server` 作为游戏容器名。填你自己的容器名和实际端口，网页会自动补全接口路径。
+下图用 `palworld-server` 作为游戏容器名。填写自己的容器名和实际端口，跨主机时改用可达的私网地址。网页会自动补全接口路径。
 
 ![站点名称、原版和插件 REST 地址、插件 Origin 与私网开关](docs/screens/server-url.png)
 
@@ -82,14 +84,22 @@ docker exec pal-console /pal-console claim
 <a id="tokens"></a>
 ### 填写连接凭据
 
+先填写游戏管理员密码和插件读取令牌。只想看数据时，按下方的「只读」步骤操作。
+
 ![管理员密码和三种插件凭据，凭据只在提交时填写](docs/screens/owner-access.png)
 
 - **游戏管理员密码**用游戏服 `PalWorldSettings.ini` 中的 `AdminPassword`。玩家入服用的 `ServerPassword` 和第 1 步的面板密码都不能填在这里。
-- **插件读取令牌**来自游戏服 `PalDefender/RESTAPI/Tokens/` 下的只读令牌文件。只粘贴 `Token` 的值，去掉引号和 `Bearer` 前缀。[生成令牌或手动填写权限](docs/paldefender.md#read)
-- **独立发放令牌**填 `grant` 令牌，**运营与处置令牌**填 `mod` 令牌。[生成三枚专用令牌](docs/host.md#面板默认授权)
-- **按凭据自动开通服主权限**默认开启。按上面的方式填好后，面板会选中原版和插件的 24 个操作选项。若同时接入[本机守护程序](docs/host.md)，会再启用 RCON 和配置两组，共 26 项。其他成员仍需单独授权。
+- **插件读取令牌**来自游戏服 `PalDefender/RESTAPI/Tokens/` 下的只读令牌文件。用本项目脚本生成的文件名是 `PalConsole-Read.json`。[生成令牌或手动填写权限](docs/paldefender.md#read)
 
-只查数据时，发放和运营两格留空，关闭自动开通，点 **清空操作**。插件会按你填写的令牌实际权限检查每笔请求。匿名状态页默认关闭。
+每个插件令牌栏都只粘贴对应文件内 `Token` 字段的随机值，去掉引号和 `Bearer` 前缀。不要填文件名、`read`、`grant` 或 `mod` 这样的权限组名。
+
+**只读**　发放和运营两格留空，取消勾选 **按凭据自动开通服主权限**，点 **清空操作**。请确认所有操作都未选中。只填前两项并保留自动开通时，游戏管理员密码仍会启用公告和保存。
+
+**服主管理**　保留默认勾选。需要发放奖励时，将 `PalConsole-Grant.json` 中的 `Token` 值粘贴到 **独立发放令牌**。需要管理插件时，将 `PalConsole-Operations.json` 中的 `Token` 值粘贴到 **运营与处置令牌**。[如何生成三枚专用令牌](docs/host.md#面板默认授权)
+
+完整填入后会选中 24 个操作选项。若同时接入[本机守护程序](docs/host.md)，会再启用 RCON 和配置两组，共 26 项。
+
+插件按令牌的实际权限检查每笔请求。其他成员仍需单独授权。匿名状态页默认关闭。
 
 滚动到底部，点 **保存站点**。弹窗里输入**第 1 步设置的面板密码**。如有动态码输入框，再填入验证器里的新码。最后点 **验证并继续**。
 
@@ -138,11 +148,13 @@ docker exec pal-console /pal-console claim
 
 <a id="grants"></a>
 <details>
-<summary><strong>要给真实玩家发物品，怎么开权限？</strong></summary>
+<summary><strong>只读站点如何单独开通物品发放？</strong></summary>
+
+以下步骤适用于从只读升级到仅发物品的站点。已经开通的服主可直接看第 4 步，请保留其他需要的权限。
 
 1. 从「当前站点」切回自己的游戏服。在 **连接与权限** 点站点右侧的铅笔，进入 **编辑站点**。
 2. 在「独立发放令牌」填入[单独创建的物品发放令牌](docs/paldefender.md#grant)，它需要 `REST.Items.Give` 权限。保留原来的读取令牌。
-3. 在「操作权限与额度」只勾选 **物品**，展开「修改额度」填写单次和每日上限，点 **保存站点** 并验证身份。[查看额度设置示例](docs/screens/items-access.png)
+3. 在「操作权限与额度」保持自动开通关闭，只勾选 **物品**，展开「修改额度」填写单次和每日上限，点 **保存站点** 并验证身份。[查看额度设置示例](docs/screens/items-access.png)
 4. 在 **物资发放** 选择在线角色并加入清单。只检查配置时停在预览，点 **返回修改**。真实站点确认并通过验证后会提交给游戏服，成功后无法自动撤销。
 
 </details>
@@ -163,4 +175,4 @@ docker exec pal-console /pal-console claim
 <a id="faq"></a>
 ## 需要时再查
 
-[游戏服与插件设置](docs/paldefender.md) · [群晖与 VPS](docs/deployment.md) · [登录恢复与排障](docs/recovery.md) · [礼包、成员与管理命令](docs/usage.md) · [API](docs/api.md) · [版本与验证范围](docs/verification.md) · [开发文档](docs/development.md) · [第三方声明](NOTICE)
+[游戏服与插件设置](docs/paldefender.md) · [Docker 网络设置](docs/deployment.md) · [登录恢复与排障](docs/recovery.md) · [礼包、成员与管理命令](docs/usage.md) · [API](docs/api.md) · [版本与验证范围](docs/verification.md) · [开发文档](docs/development.md) · [第三方声明](NOTICE)

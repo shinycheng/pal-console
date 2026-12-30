@@ -62,7 +62,7 @@ docker compose exec -T pal-console /pal-console reset-owner --confirm
 
 **Docker 命令安装**的面板使用命名卷 `pal-console-data`。先核对挂载的卷名，暂停计划并处理未决操作。升级时正常停止并移除旧面板容器，导入新版本镜像，再用相同的网络、地址和原卷名启动新容器。保留命名卷，切勿删除或对它做清理。只卸载时无需启动新容器，记得撤回外部入口及游戏侧专用令牌。
 
-**Compose 项目**请在面板自己的 Compose 目录操作。先核对 `docker compose config --services` 仅列出 `pal-console`。完成未决核实和计划暂停，再导入已验证的新镜像，更新相应标签，然后重建面板。群晖可通过独立项目进行同等操作。
+**Compose 项目**请在面板自己的 Compose 目录操作。先核对 `docker compose config --services` 仅列出 `pal-console`。完成未决核实和计划暂停，再导入已验证的新镜像，更新相应标签，然后重建面板。使用容器管理界面时，在原有项目内更新。
 
 ```sh
 docker compose up -d --force-recreate --no-build --pull never

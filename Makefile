@@ -14,4 +14,4 @@ check: web
 browser: build
 	cd web && npm run test:e2e
 image:
-	docker build -t pal-console:0.4.0-rc.1 .
+	docker build --platform linux/amd64 -t pal-console:0.4.0-rc.2 .

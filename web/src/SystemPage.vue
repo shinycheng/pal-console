@@ -87,6 +87,9 @@ const events: Record<string, string> = {
   'launch-blocked': '启动条件不满足',
   'skip-save-unverified': '跳过未确认的保存',
   'save-commit-unverified': '存档更新待核对',
+  'waiting-for-save': '等待存档写完',
+  'stop-save-unverified': '未能确认写盘结束，检查存储状态',
+  'recovery-deferred': '检测到写盘变化，暂缓恢复',
 }
 const guard = ref<Guard>(),
   commands = ref<Command[]>([]),
@@ -145,22 +148,60 @@ const docs = ref<Doc[]>([]),
   rawOriginal = ref(''),
   simple = ref(true),
   search = ref('')
-const settings = computed<Record<string, unknown>>(() => {
+function usableNumber(value: number) {
+  return Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value))
+}
+const documentBody = computed<unknown>(() => {
   try {
-    const data = JSON.parse(raw.value)
-    return data !== null && typeof data === 'object' && !Array.isArray(data) ? data : {}
+    return JSON.parse(raw.value, (_key, value: unknown) => {
+      if (typeof value === 'number' && !usableNumber(value)) throw new Error('数值超出可表示范围')
+      return value
+    })
   } catch {
-    return {}
+    return undefined
   }
+})
+const settings = computed<Record<string, unknown>>(() => {
+  const value = documentBody.value
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+})
+const missingNumbers = ref(new Set<string>())
+// A number is edited as text. Reformatting a partial value such as "-0."
+// during input can drop a sign, a decimal point or a significant zero.
+const numberDrafts = ref(new Map<string, string>())
+const decimalText = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+function numberInput(key: string, event: Event) {
+  const text = (event.target as HTMLInputElement).value
+  numberDrafts.value.set(key, text)
+  const n = Number(text)
+  const underflow = n === 0 && /[1-9]/.test(text.split(/[eE]/)[0])
+  if (!decimalText.test(text) || !usableNumber(n) || underflow) {
+    missingNumbers.value.add(key)
+    return
+  }
+  missingNumbers.value.delete(key)
+  editSetting(key, n)
+}
+function finishNumber(key: string) {
+  if (!missingNumbers.value.has(key)) numberDrafts.value.delete(key)
+}
+watch(simple, (show) => {
+  if (!show) numberDrafts.value.clear()
 })
 const valid = computed(() => {
-  try {
-    return !!JSON.parse(raw.value)
-  } catch {
-    return false
-  }
+  if (doc.value?.category === 'config' && doc.value.name === 'WhiteList.json')
+    return Array.isArray(documentBody.value)
+  return Object.keys(settings.value).length > 0
 })
-const dirty = computed(() => raw.value !== rawOriginal.value)
+const validName = computed(() => {
+  const file = doc.value
+  if (!file?.name.trim()) return false
+  if (file.category === 'config') return file.name === 'Config.json' || file.name === 'WhiteList.json'
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.json$/.test(file.name)
+})
+const dirty = computed(
+  () => doc.value?.revision === 'new' || raw.value !== rawOriginal.value || missingNumbers.value.size > 0,
+)
 const keys = computed(() =>
   Object.keys(settings.value).filter((k) =>
     (k + ' ' + (zh[k] || '')).toLowerCase().includes(search.value.toLowerCase()),
@@ -215,17 +256,29 @@ const visibleLines = computed(() =>
 )
 const currentLog = computed(() => (log.value?.name ? log.value.category + '/' + log.value.name : ''))
 let seq = 0
-function clearOutput() {
-  args.value = (spec.value?.fields || []).map((f) => options[f.kind]?.[0] ?? '')
-  who.value = ''
+let editEpoch = 0
+function recordEdit() {
+  editEpoch++
+}
+function clearResponse() {
   response.value = ''
   responseSearch.value = ''
 }
+function clearOutput() {
+  args.value = (spec.value?.fields || []).map((f) => options[f.kind]?.[0] ?? '')
+  who.value = ''
+  clearResponse()
+}
 watch(command, clearOutput)
+watch(who, clearResponse)
+watch(eligible, (list) => {
+  if (who.value && !list.some((p) => p.ref === who.value)) who.value = ''
+})
 async function refresh() {
   if (!hasGuard.value) return
   const key = section.value
   const run = ++seq
+  const version = editEpoch
   if (key === 'guard') {
     const data = await read<Guard>({ action: 'status' })
     if (run === seq) guard.value = data
@@ -244,23 +297,26 @@ async function refresh() {
     const data = await read<Doc[]>({ action: 'documents' })
     if (run !== seq) return
     docs.value = data
-    if (!doc.value) {
-      const first = docs.value.find((f) => f.name === 'Config.json')
-      if (first) await open(first)
-    }
+    if (dirty.value || version !== editEpoch) return
+    const previous = doc.value
+    const current = docs.value.find((f) => f.category === previous?.category && f.name === previous.name)
+    const first = current || docs.value.find((f) => f.name === 'Config.json' && f.category === 'config')
+    if (first) await open(first)
+    else doc.value = undefined
   }
   if (key === 'logs') await getLog(currentLog.value || 'main/')
 }
 function choose(k: string) {
   if (section.value === k) return
   section.value = k
-  response.value = ''
+  clearResponse()
   void work(refresh)
 }
 async function execute() {
   const current = spec.value
   if (!current) return
   const ref = who.value
+  clearResponse()
   const job = { action: 'rcon', name: current.key, args: [...args.value] }
   if (!current.query) {
     await preview({ kind: 'rcon', amount: 1 }, ref ? [ref] : [], { job })
@@ -280,9 +336,7 @@ function editSetting(key: string, value: unknown) {
 function fieldInput(key: string, evt: Event) {
   const input = evt.target as HTMLInputElement
   if (input.type === 'checkbox') editSetting(key, input.checked)
-  else if (input.type === 'number') {
-    if (input.value !== '' && input.checkValidity()) editSetting(key, input.valueAsNumber)
-  } else editSetting(key, input.value)
+  else editSetting(key, input.value)
 }
 function confirmLeave() {
   return !dirty.value || window.confirm('当前修改还没有提交，确定放弃修改吗？')
@@ -290,29 +344,43 @@ function confirmLeave() {
 async function open(f: Doc) {
   if (!confirmLeave()) return
   const token = ++seq
+  const before = editEpoch
   const current = await read<Doc>({ action: 'document', category: f.category, name: f.name })
-  if (token !== seq) return
+  if (token !== seq || editEpoch !== before) return
+  missingNumbers.value.clear()
+  numberDrafts.value.clear()
   doc.value = current
   raw.value = rawOriginal.value = JSON.stringify(current.data, null, 2)
-  simple.value = current.name === 'Config.json'
+  simple.value = current.category === 'config' && current.name === 'Config.json'
   search.value = ''
 }
 function create() {
   if (!confirmLeave()) return
+  ++seq
+  missingNumbers.value.clear()
+  numberDrafts.value.clear()
   doc.value = { name: '', category: 'templates', revision: 'new' }
   rawOriginal.value = ''
   raw.value = '{}'
   simple.value = false
 }
 async function save() {
-  if (!doc.value || !valid.value) return
+  if (
+    !doc.value ||
+    !validName.value ||
+    !valid.value ||
+    missingNumbers.value.size ||
+    !dirty.value ||
+    locked('config')
+  )
+    return
   const c = doc.value
   const job: Job = {
     action: 'write',
     category: c.category,
     name: c.name,
     revision: c.revision,
-    data: JSON.parse(raw.value),
+    data: documentBody.value,
   }
   await preview({ kind: 'config', amount: 1 }, [], { job })
 }
@@ -447,7 +515,7 @@ onMounted(() => void work(refresh))
             <template v-if="spec">
               <label v-if="spec.target">
                 目标角色
-                <select required v-model="who" @change="response = ''">
+                <select required v-model="who">
                   <option value="">请选择</option>
                   <option v-for="p in eligible" :key="p.ref" :value="p.ref">
                     {{ p.name }} · {{ playerHint(p) }}
@@ -499,7 +567,7 @@ onMounted(() => void work(refresh))
         <section class="card pad stack" v-if="response">
           <div class="heading">
             <h2>本次查询结果</h2>
-            <button @click="response = ''">清除</button>
+            <button @click="clearResponse">清除</button>
           </div>
           <input
             aria-label="筛选查询结果"
@@ -540,14 +608,25 @@ onMounted(() => void work(refresh))
             </div>
             <p class="muted text-sm">令牌和服务端密码不在此处显示。白名单为空时不能开启白名单入服。</p>
           </section>
-          <form v-if="doc" class="card pad stack" @submit.prevent="work(save)">
+          <form
+            v-if="doc"
+            class="card pad stack"
+            @input.capture="recordEdit"
+            @change.capture="recordEdit"
+            @submit.prevent="work(save)"
+          >
             <div class="heading">
               <h2 class="wrap">{{ doc.name || '新建插件文档' }}</h2>
-              <button type="button" v-if="doc.name === 'Config.json'" @click="simple = !simple">
+              <button
+                type="button"
+                v-if="doc.category === 'config' && doc.name === 'Config.json'"
+                :disabled="!!missingNumbers.size || (!simple && !valid)"
+                @click="simple = !simple"
+              >
                 {{ simple ? '编辑 JSON' : '表单模式' }}
               </button>
             </div>
-            <template v-if="doc.revision === 'new'">
+            <template v-if="doc.revision === 'new' && doc.category !== 'config'">
               <label>
                 文件类型
                 <select v-model="doc.category">
@@ -559,6 +638,9 @@ onMounted(() => void work(refresh))
               <label>
                 新文件名
                 <input v-model.trim="doc.name" required maxlength="69" placeholder="starter_v1.json" />
+                <small v-if="!validName">
+                  请以字母或数字开头，仅用英文字母、数字、下划线或连字符，文件名以 .json 结尾。
+                </small>
               </label>
             </template>
             <template v-if="simple && valid">
@@ -574,24 +656,31 @@ onMounted(() => void work(refresh))
                     type="checkbox"
                     :aria-label="k"
                     :checked="Boolean(settings[k])"
-                    @change="fieldInput(k, $event)"
+                    @input="fieldInput(k, $event)"
                   />
                   <input
                     v-else-if="typeof settings[k] === 'number'"
                     :aria-label="k"
-                    type="number"
-                    step="any"
-                    :value="settings[k]"
-                    @change="fieldInput(k, $event)"
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    spellcheck="false"
+                    required
+                    :aria-invalid="missingNumbers.has(k)"
+                    :value="numberDrafts.get(k) ?? settings[k]"
+                    @input="numberInput(k, $event)"
+                    @blur="finishNumber(k)"
                   />
                   <input
                     v-else-if="typeof settings[k] === 'string'"
                     :aria-label="k"
                     :disabled="k === 'version'"
                     :value="settings[k]"
-                    @change="fieldInput(k, $event)"
+                    @input="fieldInput(k, $event)"
                   />
-                  <button v-else type="button" @click="simple = false">在 JSON 中编辑</button>
+                  <button v-else type="button" :disabled="!!missingNumbers.size" @click="simple = false">
+                    在 JSON 中编辑
+                  </button>
                 </div>
               </div>
             </template>
@@ -610,10 +699,20 @@ onMounted(() => void work(refresh))
               保存前将核对文件版本。带有 __PAL_KEEP_PRIVATE__
               的值在保存时保留原值。保存配置或白名单后，可到「插件操作」重载。
             </small>
-            <p class="callout warn" v-if="!valid">请检查 JSON 语法。</p>
+            <p class="callout warn" v-if="!valid">
+              请检查 JSON 语法和数值范围。入服白名单需为数组，其他文档需为非空对象。
+            </p>
+            <p class="callout warn" v-if="missingNumbers.size">
+              数值不能为空或无效，请检查 {{ [...missingNumbers].join('、') }}。
+            </p>
             <div class="row">
               <button type="button" @click="go('plugin')">插件操作</button>
-              <button class="primary" :disabled="!valid || !dirty || locked('config') || loading">
+              <button
+                class="primary"
+                :disabled="
+                  !validName || !valid || !dirty || !!missingNumbers.size || locked('config') || loading
+                "
+              >
                 预览保存
                 <ArrowRight />
               </button>

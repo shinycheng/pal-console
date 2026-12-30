@@ -157,7 +157,10 @@ onMounted(() => void work(load))
           <small v-if="c.id" class="muted wrap">{{ c.id }}</small>
           <small v-if="c.buildings" class="muted wrap">{{ c.buildings }}</small>
           <div v-for="(worker, n) in c.pals" :key="n">
-            <b>{{ worker.name }} · Lv.{{ worker.count }}</b>
+            <b>
+              {{ worker.name }}
+              <template v-if="worker.count">· Lv.{{ worker.count }}</template>
+            </b>
             <small>{{ worker.note }}</small>
             <Stats title="据点工作帕鲁" :data="worker.attributes" />
           </div>
