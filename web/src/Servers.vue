@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   Plus,
   Server as ServerIcon,
@@ -46,7 +46,7 @@ const keys: Record<string, string> = {
   game: '游戏管理员密码',
   read: '插件读取令牌',
   grant: '独立发放令牌',
-  mod: '独立处置令牌',
+  mod: '运营与处置令牌',
 }
 const limitKeys: Record<keyof Limit, string> = {
   once: '单次',
@@ -63,13 +63,32 @@ const checks: Record<string, string> = {
   roster: '插件 · 角色名单',
 }
 const scopeList = computed(() => Object.keys(info.value?.permissions || {}))
+const automatic = ref(!site.value)
+function available(k: string) {
+  const f = form.value
+  if (f.demo) return true
+  const p = info.value?.permissions[k] || ''
+  const key = p.startsWith('Pocketpair') ? 'game' : p.endsWith('.Give') ? 'grant' : 'mod'
+  if (k === 'rcon' || k === 'config')
+    return !!info.value?.guardGame && normalized(f.game, '/v1/api') === info.value.guardGame && !!f.plugin
+  return (
+    !!(key === 'game' ? f.game : f.plugin) && !!(creds[key] || preserved(key)) && !remove.value.includes(key)
+  )
+}
+function applyScopes() {
+  if (automatic.value) form.value.scopes = scopeList.value.filter(available)
+}
 const current = computed(() => sites.value.find((s) => s.id === form.value.id))
 const normalized = (raw: string, end: string) => {
   const v = raw.trim().replace(/\/+$/, '')
   return v ? v + (v.endsWith(end) ? '' : end) : ''
 }
 const publicLink = computed(() => new URL('status?site=' + activeID.value, base).href)
+watch([creds, remove, () => form.value.game, () => form.value.plugin, automatic, scopeList], applyScopes, {
+  deep: true,
+})
 function edit(s?: Server) {
+  automatic.value = !s
   editing.value = true
   form.value = s ? copy(s) : emptySite()
   if (info.value) for (const k of scopeList.value) form.value.limits[k] ??= copy(info.value.limits[k])
@@ -78,6 +97,7 @@ function edit(s?: Server) {
   window.scrollTo({ top: 0 })
 }
 function save() {
+  applyScopes()
   const data = copy(form.value)
   verify(
     data.id ? '保存站点设置' : '创建站点',
@@ -85,6 +105,7 @@ function save() {
     async (proof) => {
       const res = await api<Server>('app/servers', {
         server: data,
+        auto: automatic.value,
         credentials: creds,
         remove: remove.value,
         proof,
@@ -242,23 +263,53 @@ function preserved(key: string) {
         </div>
       </section>
       <section class="card pad stack">
-        <h2>操作权限与额度</h2>
+        <div class="heading">
+          <h2>操作权限与额度</h2>
+          <b class="pill neutral">{{ form.scopes.length }} / {{ scopeList.length }}</b>
+        </div>
+        <label class="check">
+          <input type="checkbox" v-model="automatic" />
+          按凭据自动开通服主权限
+        </label>
+        <p class="callout text-sm">
+          新站点默认开启。登录服主可使用所填凭据对应的操作，其他成员需另行授权。仅查询时可取消自动选择并清空操作。插件仍会校验每项权限。
+        </p>
+        <div class="row" v-if="!automatic">
+          <button type="button" @click="form.scopes = scopeList.filter(available)">选中可用权限</button>
+          <button type="button" @click="form.scopes = []">清空操作</button>
+        </div>
         <p class="text-sm muted">
           勾选后还需满足上游权限和角色范围。每项独立计量，日额度按 UTC
           零点重置，待核实项目继续占用。单次上限按每名玩家的同一物品合计。
         </p>
         <div class="limits" v-for="k in scopeList" :key="k">
           <label class="check">
-            <input type="checkbox" v-model="form.scopes" :value="k" />
+            <input
+              type="checkbox"
+              v-model="form.scopes"
+              :disabled="automatic || (!available(k) && !form.scopes.includes(k))"
+              :value="k"
+            />
             <b>{{ kinds[k] }}</b>
             <small>{{ info?.permissions[k] }}</small>
           </label>
-          <div class="limits-row" v-if="form.scopes.includes(k) && form.limits[k]">
-            <label v-for="(label, field) in limitKeys" :key="field">
-              {{ label }}
-              <input type="number" required min="1" max="100000000" v-model.number="form.limits[k][field]" />
-            </label>
-          </div>
+          <details v-if="form.scopes.includes(k) && form.limits[k]">
+            <summary class="text-sm muted">
+              单次 {{ form.limits[k].once }} · 全站每日 {{ form.limits[k].site }} · 修改额度
+            </summary>
+            <div class="limits-row">
+              <label v-for="(label, field) in limitKeys" :key="field">
+                {{ label }}
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  max="100000000"
+                  v-model.number="form.limits[k][field]"
+                />
+              </label>
+            </div>
+          </details>
         </div>
       </section>
       <section class="card pad stack">

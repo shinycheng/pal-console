@@ -24,7 +24,7 @@ import (
 	"palconsole/web"
 )
 
-const Version = "0.3.1-rc.2"
+const Version = "0.4.0-rc.1"
 
 type obj = map[string]any
 type fault struct {
@@ -430,6 +430,7 @@ func (a *App) routes() {
 	a.authRoutes()
 	a.serverRoutes()
 	a.actionRoutes()
+	a.ownerRoutes()
 	a.libraryRoutes()
 	a.extraRoutes()
 	assets := web.Assets()

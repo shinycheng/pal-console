@@ -51,17 +51,17 @@ ssh -N -L 127.0.0.1:18080:127.0.0.1:18080 user@server.example.org
 
 ```sh
 docker compose build
-docker image inspect pal-console:0.3.1-rc.2 --format '{{.Os}}/{{.Architecture}} {{.Id}}'
+docker image inspect pal-console:0.4.0-rc.1 --format '{{.Os}}/{{.Architecture}} {{.Id}}'
 ```
 
 ### 使用离线镜像
 
-从 [GitHub Releases](https://github.com/shinycheng/pal-console/releases/tag/0.3.1-rc.2) 下载 Linux amd64 安装 ZIP，解压后进入 `pal-console-0.3.1-rc.2` 子目录，在目标 Linux 机器就地导入。可在群晖 Container Manager 的“映像”中从文件添加，或在目标主机执行以下命令。目录内的校验表须与所用版本一致。
+从 [GitHub Releases](https://github.com/shinycheng/pal-console/releases/tag/0.4.0-rc.1) 下载 Linux amd64 安装 ZIP，解压后进入 `pal-console-0.4.0-rc.1` 子目录，在目标 Linux 机器就地导入。可在群晖 Container Manager 的“映像”中从文件添加，或在目标主机执行以下命令。目录内的校验表须与所用版本一致。
 
 ```sh
 sha256sum -c SHA256SUMS
-docker image load -i pal-console-0.3.1-rc.2-linux-amd64.tar.gz
-docker run --rm --network none pal-console:0.3.1-rc.2 version
+docker image load -i pal-console-0.4.0-rc.1-linux-amd64.tar.gz
+docker run --rm --network none pal-console:0.4.0-rc.1 version
 ```
 
 离线安装使用同目录的 `compose.yaml`，即仓库中的 [compose.image.yaml](../deploy/compose.image.yaml)，无需构建环境。镜像名为本地标签，不能从公开镜像站直接拉取。

@@ -13,6 +13,8 @@
 | `web/e2e` | Playwright 本机回归及可选隔离环境验收 |
 | `tests` | 测试专用上游和代理，未打入交付镜像 |
 | `deploy` | 离线模板、可选游戏网络、可选资源限制与反代示例 |
+| `cmd/pal-guard` | 单游戏进程保护、世界核验、受限恢复、本机 Unix 套接字 |
+| `internal/ops` | RCON 表单白名单、配置及脱敏日志、管理通道协议 |
 
 ## 构建与检查
 
@@ -32,7 +34,7 @@ npm run test:e2e
 
 `web/e2e/remote.mjs` 面向未认领且 `SIMULATION_ONLY=true` 的一次性隔离面板，参数为带结尾斜杠的浏览器入口，认领码从 stdin 读取。仅在受控测试实例运行，真实面板会被拒绝。设置 `EXPECT_REBUILD=1` 后，测试输出 READY 才能重建该测试实例，脚本验证会话撤销和既有回执。HTTPS 测试应使用受信证书或测试证书公钥的固定摘要，禁止把全局跳过证书校验加到生产服务中。
 
-`tests/upstream-fixture` 把模拟协议暴露为真正的 HTTP 请求，仅用于隔离 Docker 网络。需要验证实际连接器时，使用 [隔离网络用例](https://github.com/shinycheng/pal-console/blob/0.3.1-rc.2/tests/contract.sh)。无本机 Go 时可将由本项目源码构建的同架构 Linux 测试程序路径传给 PC_TEST_FIXTURE。它会另建临时网络、临时测试容器和一次性面板，不发布端口，不访问已安装的游戏服。真实交付只运行一个面板。测试辅助代理仅用于核对 TLS 终止与请求头覆盖。
+`tests/upstream-fixture` 把模拟协议暴露为真正的 HTTP 请求，仅用于隔离 Docker 网络。需要验证实际连接器时，使用 [隔离网络用例](https://github.com/shinycheng/pal-console/blob/0.4.0-rc.1/tests/contract.sh)。无本机 Go 时可将由本项目源码构建的同架构 Linux 测试程序路径传给 PC_TEST_FIXTURE。它会另建临时网络、临时测试容器和一次性面板，不发布端口，不访问已安装的游戏服。真实交付只运行一个面板。测试辅助代理仅用于核对 TLS 终止与请求头覆盖。
 
 ## 不可变约束
 
@@ -46,6 +48,10 @@ npm run test:e2e
 
 目录修订号位于 `internal/catalog/catalog.go`。如需复现，取 [PST 固定版本](https://github.com/zaigie/palworld-server-tool/tree/f45a48ef25ce08a5311a27e55b17062ba0bb4362/web/src/assets)中的 items.json、pal.json、skill.json 到独立的源码输入目录。执行 `node scripts/catalog.mjs /path/to/assets` 会核对 Git blob 后生成筛选过的本地目录。更改数据需同步修订目录版本和测试。依赖安装完成后可运行 `python3 scripts/notices.py` 整理运行时许可。不要把插件令牌、凭据、游戏配置或真实原始响应放入源码、工单和外部评审材料。
 
+## 独立故障验证
+
+使用已安装的官方 Linux 游戏镜像运行 `sh tests/guard.sh`，也可通过 `PAL_TEST_IMAGE` 指定本地的官方镜像摘要。脚本不启动正式游戏，模拟数据在独立 tmpfs 中，六个容器均使用 `--network none`。有自定义网络环境时，可为 `tests/contract.sh` 设置不冲突的 `PC_TEST_SUBNET`。原版公告与存档、插件新操作和其他奖励共 24 类操作各重复确认一次，要求实际只写入 24 次。
+
 ## Google CLI 验收
 
-本轮通过 Google 官方 Antigravity CLI 1.6.5 的模型列表确认 `gemini-4-carbon-high`。以独立临时目录和单次流式 JSON 输入分批提交源码、测试、变更差异与脱敏实测记录，核对 init.model、result.status、材料尾标记和报告摘要。CLI 负责独立审阅，服务端与浏览器实测由本地工具执行。CLI 回执反映本次调用，不是 Google 签发的合格证。
+本轮通过 0.3.1 轮次通过 Google 官方 Antigravity CLI 1.6.5 的模型列表确认 `gemini-4-carbon-high`。以独立临时目录和单次流式 JSON 输入分批提交源码、测试、变更差异与脱敏实测记录，核对 init.model、result.status、材料尾标记和报告摘要。CLI 负责独立审阅，服务端与浏览器实测由本地工具执行。CLI 回执反映本次调用，不是 Google 签发的合格证。

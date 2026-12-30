@@ -29,6 +29,27 @@ GROUPS = {
         "REST.Banlist.Read",
     ],
     "items": ["REST.Items.Give"],
+    "mod": [
+        "REST.Summon.Pal",
+        "REST.Summon.NPC",
+        "REST.Techs.Learn",
+        "REST.Techs.Forget",
+        "REST.Base.Delete",
+        "REST.Punishments.Ban",
+        "REST.Punishments.Unban",
+        "REST.Punishments.BanIP",
+        "REST.Punishments.UnbanIP",
+        "REST.Punishments.Kick",
+        "REST.Messages.Send.PlayerChat",
+        "REST.Messages.Send.GlobalChat",
+        "REST.Messages.Send.GuildChat",
+        "REST.Messages.Send.Log.Normal",
+        "REST.Messages.Send.Log.Important",
+        "REST.Messages.Send.Log.VeryImportant",
+        "REST.Messages.Broadcast",
+        "REST.Messages.Alert",
+        "REST.Reload.Config",
+    ],
     "grant": [
         "REST.Items.Give",
         "REST.Pals.Give",
@@ -37,7 +58,7 @@ GROUPS = {
         "REST.Progression.Give",
     ],
 }
-NAMES = {"read": "PalConsole-Read", "items": "PalConsole-Items", "grant": "PalConsole-Grant"}
+NAMES = {"read": "PalConsole-Read", "items": "PalConsole-Items", "grant": "PalConsole-Grant", "mod": "PalConsole-Operations"}
 
 
 def create(directory, name, permissions):
@@ -72,7 +93,7 @@ def create(directory, name, permissions):
 
 def main():
     parser = argparse.ArgumentParser(description="在 Linux 游戏主机生成一枚新的最小范围令牌。")
-    parser.add_argument("group", choices=GROUPS, help="read 只读，items 仅物品发放，grant 全部五类发放")
+    parser.add_argument("group", choices=GROUPS, help="read 只读，items 仅物品发放，grant 全部五类发放，mod 运营与处置")
     parser.add_argument("--dir", type=Path, help="现有 PalDefender/RESTAPI/Tokens 路径")
     parser.add_argument("--name", help="可选文件名，不含 .json")
     parser.add_argument("--list", action="store_true", help="仅列出权限，不生成凭据")
@@ -84,7 +105,7 @@ def main():
     if not args.dir:
         parser.error("创建时需要 --dir")
     if os.name != "posix":
-        parser.error("请在 Linux 游戏主机执行，或使用 README 中的手动方式")
+        parser.error("请在 Linux 游戏主机执行，或参照 docs/paldefender.md 手动配置")
     try:
         dest = create(args.dir, args.name or NAMES[args.group], perms)
     except FileExistsError:

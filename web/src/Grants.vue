@@ -39,7 +39,17 @@ import {
   toOrder,
   clipboard,
 } from './api'
-import { type Line, type Order, type Resource, type Entry, kinds, copy, randomID, fmt } from './model'
+import {
+  type Line,
+  type Order,
+  type Resource,
+  type Entry,
+  kinds,
+  relicNames,
+  copy,
+  randomID,
+  fmt,
+} from './model'
 import ItemIcon from './ItemIcon.vue'
 import Preview from './Preview.vue'
 import DialogBox from './DialogBox.vue'
@@ -62,7 +72,8 @@ const qty = ref(1),
   species = ref('Anubis'),
   file = ref(''),
   eggMode = ref('species'),
-  growth = ref('exp')
+  growth = ref('exp'),
+  relic = ref('CapturePower')
 const lines = ref<Line[]>([]),
   lib = ref<Resource[]>([]),
   bundle = ref<Resource>()
@@ -131,7 +142,7 @@ watch([selected, cart, bundle], () => (business.value = ''), { deep: true })
 onMounted(async () => {
   if (allowedTypes.value.length && !can('item')) {
     const v = allowedTypes.value[0]
-    if (['exp', 'tech', 'ancient'].includes(v)) {
+    if (['exp', 'tech', 'ancient', 'relic'].includes(v)) {
       tab.value = 'growth'
       growth.value = v
     } else tab.value = v
@@ -182,7 +193,7 @@ function add(l: Line) {
   if (lines.value.length >= 24) return fail('每批最多 24 项')
   if (!Number.isSafeInteger(l.amount) || l.amount < 1 || l.amount > (site.value?.limits[l.kind]?.once || 1))
     return fail('请核对正整数数量及单次额度')
-  if (l.kind === 'item' || ['exp', 'tech', 'ancient'].includes(l.kind)) {
+  if (l.kind === 'item' || ['exp', 'tech', 'ancient', 'relic'].includes(l.kind)) {
     const existing = lines.value.find((x) => x.kind === l.kind && x.id === l.id)
     if (existing) {
       if (existing.amount + l.amount > (site.value?.limits[l.kind]?.once || 1))
@@ -452,11 +463,22 @@ function closePreview() {
             </div>
           </template>
           <template v-else-if="tab === 'growth'">
-            <form @submit.prevent="add({ kind: growth, amount: qty })" class="stack">
+            <form
+              @submit.prevent="add({ kind: growth, amount: qty, id: growth === 'relic' ? relic : undefined })"
+              class="stack"
+            >
               <label>
                 成长类型
                 <select v-model="growth" @change="qty = 1">
-                  <option v-for="k in ['exp', 'tech', 'ancient']" :key="k" :value="k">{{ kinds[k] }}</option>
+                  <option v-for="k in ['exp', 'tech', 'ancient', 'relic']" :key="k" :value="k">
+                    {{ kinds[k] }}
+                  </option>
+                </select>
+              </label>
+              <label v-if="growth === 'relic'">
+                遗物类型
+                <select v-model="relic">
+                  <option v-for="(label, k) in relicNames" :key="k" :value="k">{{ label }} · {{ k }}</option>
                 </select>
               </label>
               <label>

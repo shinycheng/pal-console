@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Pal Console 站点只读 API
-  version: 0.3.1-rc.2
+  version: 0.4.0-rc.1
   description: 仅在显式启用后可用。调用方仅能读取已授权站点的指定汇总，不能发放或访问管理动作。
 servers:
   - url: ./

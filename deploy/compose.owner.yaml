@@ -1,0 +1,15 @@
+# Optional overlay for the console only. Both projects must be on this Docker host.
+services:
+  pal-console:
+    environment:
+      PAL_GUARD_GAME: "${PAL_GUARD_GAME:-http://palworld-server:8212}"
+      PAL_GUARD_SOCKET: /run/pal-owner/guard.sock
+    group_add:
+      - "${PAL_GUARD_GID:-999}"
+    volumes:
+      - type: bind
+        source: "${PAL_GUARD_DIRECTORY:?Set the absolute path to the guard socket directory}"
+        target: /run/pal-owner
+        read_only: true
+        bind:
+          create_host_path: false

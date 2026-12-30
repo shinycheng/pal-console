@@ -44,7 +44,7 @@ func TestRoster32FreezeAndReserve(t *testing.T) {
 	if len(refs) != 32 {
 		t.Fatal("incorrect roster length")
 	}
-	targets, err := r.a.targets(s, snap, refs, up.Item)
+	targets, err := r.a.targets(s, snap, refs, up.Line{Kind: up.Item})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -40,7 +40,7 @@ func defaultLimits() map[string]Limit {
 			n = 10000
 		case up.EXP:
 			n = 100000
-		case up.Tech, up.Ancient:
+		case up.Tech, up.Ancient, up.Relic:
 			n = 50
 		}
 		out[k] = Limit{n, 5 * n, 100 * n, 200 * n, 150 * n}
@@ -211,7 +211,10 @@ func requiredKey(k string) string {
 	if up.Official(k) {
 		return "game"
 	}
-	if up.Moderation(k) {
+	if up.Local(k) {
+		return "guard"
+	}
+	if up.Moderation(k) || up.Advanced(k) {
 		return "mod"
 	}
 	return "grant"
@@ -221,6 +224,7 @@ func (a *App) saveServer(q *request) (any, error) {
 		Server      Server
 		Credentials up.Credentials
 		Remove      []string
+		Auto        *bool
 		Proof       proof
 	}
 	if e := q.read(&v); e != nil {
@@ -277,7 +281,7 @@ func (a *App) saveServer(q *request) (any, error) {
 			s.World = sim.BaseWorld
 			s.Paired = true
 			s.Limits = defaultLimits()
-			s.Scopes = []string{up.Item, up.Pal, up.Template, up.Egg, up.EXP, up.Tech, up.Ancient, up.Announce, up.Save, up.Kick, up.Ban, up.Unban}
+			s.Scopes = nil
 		}
 	} else {
 		if s.Game != "" {
@@ -306,6 +310,10 @@ func (a *App) saveServer(q *request) (any, error) {
 		}
 	}
 	s.Has = keyflags(current)
+	s.Has["guard"] = s.Demo || localAllowed(s)
+	if s.Demo && newSite || v.Auto != nil && *v.Auto || newSite && v.Auto == nil && len(s.Scopes) == 0 {
+		fullOwner(&s)
+	}
 	if len(s.Scopes) > len(up.Permission) || len(s.Limits) > len(up.Permission) {
 		return nil, bad("权限项过多")
 	}
@@ -422,7 +430,11 @@ func (a *App) serverRoutes() {
 				out = append(out, s.forUser(q.user))
 			}
 		}
-		return obj{"servers": out, "limits": defaultLimits(), "permissions": up.Permission, "details": up.DetailPermission, "catalog": catalog.Version, "gameVersion": up.GameVersion, "pluginVersion": up.PluginVersion}, nil
+		visibleGuard := ""
+		if q.user.Role == owner {
+			visibleGuard = guardGame()
+		}
+		return obj{"servers": out, "limits": defaultLimits(), "permissions": up.Permission, "details": up.DetailPermission, "catalog": catalog.Version, "gameVersion": up.GameVersion, "pluginVersion": up.PluginVersion, "relics": up.Relics, "channels": up.Channels, "guardGame": visibleGuard}, nil
 	})
 	a.on("POST /app/servers", "owner", a.saveServer)
 	a.on("POST /app/servers/{id}/bind", "owner", a.bind)

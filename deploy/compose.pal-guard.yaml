@@ -1,0 +1,31 @@
+# Overlay for the existing Pocketpair game project only. Requires the
+# existing Saved directory, matching native plugin + PalDefender directory.
+services:
+  palworld-server:
+    init: true
+    entrypoint: ["/pal/pal-guard"]
+    stop_grace_period: 240s
+    stop_signal: SIGTERM
+    restart: unless-stopped
+    environment:
+      PALDEFENDER_SHA256: "${PALDEFENDER_SHA256:?Set the installed Linux .so digest}"
+      PAL_GUARD_UDP: "${PAL_GUARD_UDP:-8211}"
+      PAL_GUARD_SOCKET: /run/pal-owner/guard.sock
+    volumes:
+      - type: bind
+        source: "${PAL_GUARD_BINARY:?Set the absolute path to the executable}"
+        target: /pal/pal-guard
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PAL_GUARD_DIRECTORY:?Set the absolute path to the guard socket directory}"
+        target: /run/pal-owner
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "/pal/pal-guard", "--health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      retries: 3

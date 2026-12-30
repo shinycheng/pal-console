@@ -1,6 +1,6 @@
 import { computed, reactive, ref } from 'vue'
 import type { Boot, Catalog, Entry, Line, Page, Player, Proof, Server, Servers, Status } from './model'
-import { kinds, rewards, now } from './model'
+import { kinds, rewards, now, relicNames } from './model'
 
 export const base = new URL('./', window.location.href)
 export const boot = ref<Boot>()
@@ -55,12 +55,26 @@ export function nameFor(t: string, id?: string) {
   return entryMap.value.get(t + '/' + id)?.name || id || '未收录'
 }
 export function lineName(l: Line) {
+  if (l.kind === 'relic') return '遗物点 · ' + (relicNames[l.id || ''] || l.id)
+  if (!rewards.includes(l.kind)) return kinds[l.kind] || l.kind
   if (l.kind === 'egg') return nameFor('egg', l.id) + ' · ' + (l.file || nameFor('pal', l.species))
   if (l.kind === 'template') return l.file || kinds.template
   return l.id ? nameFor(l.kind, l.id) : kinds[l.kind] || l.kind
 }
 export function lineNote(l: Line) {
-  return [l.id, l.level ? 'Lv.' + l.level : '', l.text, l.kind === 'egg' ? l.species : '']
+  const p = l.pos
+  const extra = p
+    ? [
+        `坐标 (${p.x}, ${p.y}, ${p.z})`,
+        p.uncapturable ? '不可捕捉' : '可捕捉',
+        p.disableAI ? '停用 AI' : '',
+        p.disableDamageMeter ? '隐藏伤害统计' : '',
+        p.disableStatuses?.join('、'),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : ''
+  return [l.id, extra, l.level ? 'Lv.' + l.level : '', l.text, l.kind === 'egg' ? l.species : '']
     .filter(Boolean)
     .join(' · ')
 }

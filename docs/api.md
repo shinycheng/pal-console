@@ -4,7 +4,7 @@
 
 浏览器与管理 API 同源。路径以 `PUBLIC_BASE_URL` 为根，包括反代前缀。修改操作使用 JSON POST，验证 Origin、会话、CSRF 和业务权限。HTTP 使用 15 分钟的浏览器会话，HTTPS 及受信 HTTPS 反代使用 60 分钟的 Secure 会话。Cookie 均为 HttpOnly、SameSite Strict、无持久化过期字段。切换协议、重启和权限调整会使相关旧会话失效。
 
-管理接口供面板内置网页使用。没有任意地址请求、任意命令透传、读取主机配置或上传游戏文件等入口。
+管理接口供面板内置网页使用。本机扩展只允许登记世界的服主经专用套接字读取指定日志、写入白名单内的插件文件和使用受控 RCON 表单。未提供任意主机地址、脚本或文件路径。
 
 | 接口 | 用途 |
 |---|---|
@@ -21,6 +21,10 @@
 | GET / POST `app/servers/{id}/library` | 当前世界的礼包和模板，写入绑定站点修订号及世界 |
 | GET / POST `app/servers/{id}/plans` | 仅服主的有期限每日公告及保存计划 |
 | GET / POST `app/servers/{id}/tokens` | 仅服主的限权访问凭据 |
+| POST `app/servers/{id}/manage` | 服主查询守护状态、允许的文件和日志，以及已验证的只读 RCON 命令 |
+| POST `app/servers/{id}/ban-history` | 服主按有效状态、类型、账号、IP、签发方和原因检索封禁，结果隐藏原始地址和账号 |
+
+新增写操作与原版共享 `app/grants/preview` 和 `confirm`。IP、配置正文和 RCON 参数使用 `private` 输入，服务端加密后入账。高风险操作除身份验证外还要求复核。成员按站点和角色单独分配，默认没有本机管理权限。
 
 ## 第三方接口
 
@@ -50,8 +54,17 @@ PalDefender 的路径前缀为 `/v1/pdapi`，后端设置 Bearer 令牌和可选
 | 普通帕鲁 | give/pals/{id} | REST.Pals.Give |
 | 核准模板 | give/paltemplate/{id} | REST.PalTemplates.Give |
 | 帕鲁蛋 | give/paleggs/{id} | REST.PalEggs.Give |
-| 经验与科技点 | give/progression/{id} | REST.Progression.Give |
+| 经验、两种科技点和遗物点 | give/progression/{id} | REST.Progression.Give |
 | 账号治理 | kick/{id}、ban/{id}、unban/{id} | REST.Punishments.Kick、REST.Punishments.Ban、REST.Punishments.Unban |
+| 科技 | learntech、forgettech | REST.Techs.Learn、REST.Techs.Forget |
+| 地图召唤 | summon/pal、summon/npc | REST.Summon.Pal、REST.Summon.NPC |
+| 据点删除 | deletebase | REST.Base.Delete |
+| 封禁地址 | banip、unbanip | REST.Punishments.BanIP、REST.Punishments.UnbanIP |
+| 私信与通知 | SendPlayerMessage | REST.Messages.Send 下的玩家、全局、公会聊天及三种日志权限 |
+| 广播与警报 | Broadcast、Alert | REST.Messages.Broadcast、REST.Messages.Alert |
+| 重载配置 | ReloadConfig | REST.Reload.Config |
+
+对应 PalDefender 1.10.2 的 10 个 GET 和 19 个未弃用 POST 接口。旧版单一 `/give` 不在使用范围。旧接口不作为重试或降级路径。详情和示例见 [服主指南](host.md)。
 
 物品回执核对总单位数，普通帕鲁、模板和蛋核对个数，经验和科技点核对增量。插件返回 500、超时、异常数量或无法解释的响应，面板保持待核实。没有自动 RCON 降级、原版替代惩罚或重试写入。写令牌实际是否具备所选权限只能通过获准测试验证。
 

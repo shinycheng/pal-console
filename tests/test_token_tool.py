@@ -23,6 +23,9 @@ class TokenTests(unittest.TestCase):
         self.assertEqual(len(set(tool.GROUPS["grant"])), 5)
         self.assertTrue(all(k.endswith(".Give") for k in tool.GROUPS["grant"]))
         self.assertFalse(set(read) & set(tool.GROUPS["grant"]))
+        combined = read + tool.GROUPS["grant"] + tool.GROUPS["mod"]
+        self.assertEqual(len(set(combined)), 34)
+        self.assertTrue(all("*" not in value for value in combined))
 
     def test_no_replace_or_leak(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -41,8 +44,8 @@ class TokenTests(unittest.TestCase):
                 keys.add(obj["Token"])
                 self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
                 self.assertTrue(json.loads(path.read_text()) == obj)
-            self.assertEqual(len(keys), 3)
-            self.assertEqual(len(list(d.iterdir())), 3)
+            self.assertEqual(len(keys), len(tool.NAMES))
+            self.assertEqual(len(list(d.iterdir())), len(tool.NAMES))
 
     def test_refuses_paths_and_examples(self):
         with tempfile.TemporaryDirectory() as tmp:

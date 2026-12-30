@@ -5,6 +5,7 @@ import (
 	"palconsole/internal/catalog"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -26,34 +27,42 @@ func Clean(s string, limit int) string {
 }
 
 type Row struct {
-	Group string `json:"group"`
-	Name  string `json:"name"`
-	ID    string `json:"id,omitempty"`
-	Count int    `json:"count,omitempty"`
-	Note  string `json:"note,omitempty"`
+	Attributes Fields `json:"attributes,omitempty"`
+	Group      string `json:"group"`
+	Name       string `json:"name"`
+	ID         string `json:"id,omitempty"`
+	Count      int    `json:"count,omitempty"`
+	Note       string `json:"note,omitempty"`
 }
 type Detail struct {
-	Rows     []Row          `json:"rows"`
-	Values   map[string]int `json:"values,omitempty"`
-	Position *Pos           `json:"position,omitempty"`
+	Sections map[string]Fields `json:"sections,omitempty"`
+	Rows     []Row             `json:"rows"`
+	Values   map[string]int    `json:"values,omitempty"`
+	Position *Pos              `json:"position,omitempty"`
 }
 type invSlot struct {
 	ItemID string
 	Count  int
 }
 type container struct {
-	Available *bool
-	UsedSlots *int
-	Slots     map[string]invSlot
+	Available           *bool
+	UsedSlots           *int
+	MaxSlots, FreeSlots *int
+	Slots               map[string]invSlot
 }
 type pet struct {
+	Attributes      Fields `json:"-"`
 	PalID, Nickname string
 	Level           int
 	Passives        []string
 }
 type progressData struct {
 	Player     struct{ Level, EXP, UnusedStatusPoints *int }
-	Currencies struct{ TechnologyPoints, AncientTechnologyPoints *int }
+	Currencies struct {
+		TechnologyPoints, AncientTechnologyPoints *int
+		Relics                                    Fields
+	}
+	Bosses, Captures, Activities Fields
 }
 
 func nameOf(t, id string) string {
@@ -77,9 +86,12 @@ func (c *Client) Detail(ctx context.Context, kind, account, uid string) (Detail,
 			PlayerUID                             string
 			TeamCount, PalboxCount, UnlockedCount *int
 		}
-		Player      *PluginPlayer
-		Inventory   map[string]container
-		Pals        struct{ Team, Palbox map[string]pet }
+		Player    *PluginPlayer
+		Inventory map[string]container
+		Pals      struct {
+			Team, Palbox map[string]pet
+			BaseCamps    []Camp
+		}
 		Techs       struct{ Unlocked []string }
 		Progression *progressData
 	}
@@ -91,7 +103,7 @@ func (c *Client) Detail(ctx context.Context, kind, account, uid string) (Detail,
 	if kind != "player" && GUID(r.Meta.PlayerUID) != GUID(uid) {
 		return bad()
 	}
-	data := Detail{Rows: []Row{}}
+	data := Detail{Rows: []Row{}, Sections: map[string]Fields{}}
 	switch kind {
 	case "player":
 		p := r.Player
@@ -121,11 +133,18 @@ func (c *Client) Detail(ctx context.Context, kind, account, uid string) (Detail,
 				return bad()
 			}
 			available++
-			for _, slot := range ct.Slots {
+			data.Sections[groups[k]] = toFields(map[string]any{"已用": *ct.UsedSlots})
+			if ct.MaxSlots != nil {
+				data.Sections[groups[k]]["总格数"] = strconv.Itoa(*ct.MaxSlots)
+			}
+			if ct.FreeSlots != nil {
+				data.Sections[groups[k]]["可用"] = strconv.Itoa(*ct.FreeSlots)
+			}
+			for pos, slot := range ct.Slots {
 				if slot.Count < 1 || slot.ItemID == "" {
 					return bad()
 				}
-				data.Rows = append(data.Rows, Row{Group: groups[k], Name: nameOf("item", slot.ItemID), ID: Clean(slot.ItemID, 96), Count: slot.Count})
+				data.Rows = append(data.Rows, Row{Group: groups[k], Name: nameOf("item", slot.ItemID), ID: Clean(slot.ItemID, 96), Count: slot.Count, Note: "槽位 " + Clean(pos, 12)})
 			}
 		}
 		if available == 0 {
@@ -140,15 +159,13 @@ func (c *Client) Detail(ctx context.Context, kind, account, uid string) (Detail,
 				if pal.PalID == "" || pal.Level <= 0 {
 					return bad()
 				}
-				notes := []string{Clean(pal.Nickname, 32)}
-				for _, id := range pal.Passives {
-					n := nameOf("trait", id)
-					if n == "未收录" {
-						n += " · " + Clean(id, 72)
-					}
-					notes = append(notes, n)
-				}
-				data.Rows = append(data.Rows, Row{Group: group, Name: nameOf("pal", pal.PalID), ID: Clean(pal.PalID, 96), Count: pal.Level, Note: strings.Join(notes, " ")})
+				data.Rows = append(data.Rows, palRow(group, pal))
+			}
+		}
+		for i, c := range r.Pals.BaseCamps {
+			for _, v := range c.Workers {
+				v.Group = "据点 " + strconv.Itoa(i+1)
+				data.Rows = append(data.Rows, v)
 			}
 		}
 	case "techs":
@@ -166,6 +183,7 @@ func (c *Client) Detail(ctx context.Context, kind, account, uid string) (Detail,
 		if p == nil || p.Player.Level == nil || p.Player.EXP == nil || p.Player.UnusedStatusPoints == nil || p.Currencies.TechnologyPoints == nil || p.Currencies.AncientTechnologyPoints == nil {
 			return bad()
 		}
+		data.Sections = map[string]Fields{"遗物点": p.Currencies.Relics, "首领战绩": p.Bosses, "捕捉与屠宰": p.Captures, "活动统计": p.Activities}
 		data.Values = map[string]int{"等级": *p.Player.Level, "经验": *p.Player.EXP, "剩余属性点": *p.Player.UnusedStatusPoints, "科技点": *p.Currencies.TechnologyPoints, "古代科技点": *p.Currencies.AncientTechnologyPoints}
 	}
 	sort.Slice(data.Rows, func(i, j int) bool {
@@ -203,14 +221,21 @@ func (c *Client) Bans(ctx context.Context) ([]BanEntry, Code) {
 }
 
 type Camp struct {
-	Map   *Pos `json:"map_pos"`
-	World *Pos `json:"world_pos"`
-	Level int  `json:"level"`
+	Workers   workers `json:"pals,omitempty"`
+	Buildings string  `json:"buildings,omitempty"`
+	ID        string  `json:"id,omitempty"`
+	State     string  `json:"state,omitempty"`
+	Map       *Pos    `json:"map_pos"`
+	World     *Pos    `json:"world_pos"`
+	Level     int     `json:"level"`
 }
 type Guild struct {
-	Name  string `json:"name"`
-	Level int    `json:"level"`
-	Admin struct {
+	Items       Fields `json:"items,omitempty"`
+	Laboratory  Fields `json:"laboratory,omitempty"`
+	Expeditions Fields `json:"expeditions,omitempty"`
+	Name        string `json:"name"`
+	Level       int    `json:"level"`
+	Admin       struct {
 		Name string `json:"name"`
 	} `json:"admin"`
 	Camps   []Camp `json:"camps"`
@@ -224,6 +249,13 @@ type Guild struct {
 func (g *Guild) clean() {
 	g.Name = Clean(g.Name, 48)
 	g.Admin.Name = Clean(g.Admin.Name, 48)
+	for i := range g.Camps {
+		if GUID(g.Camps[i].ID) == "" {
+			g.Camps[i].ID = ""
+		}
+		g.Camps[i].State = Clean(g.Camps[i].State, 64)
+		g.Camps[i].Buildings = Clean(g.Camps[i].Buildings, 120)
+	}
 	for i := range g.Members {
 		m := &g.Members[i]
 		m.Name = Clean(m.Name, 48)

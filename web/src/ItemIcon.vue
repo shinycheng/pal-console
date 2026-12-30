@@ -41,6 +41,7 @@ const graphic = computed(
         exp: Sparkles,
         tech: Feather,
         ancient: Gem,
+        relic: Gem,
       }) as Record<string, any>
     )[category.value] || (p.id === 'Wood' ? Leaf : Box),
 )

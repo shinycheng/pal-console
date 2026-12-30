@@ -16,14 +16,15 @@ import (
 var businessRE = regexp.MustCompile(`^[A-Za-z0-9_-]{12,80}$`)
 
 type Draft struct {
-	Site     string    `json:"site"`
-	World    string    `json:"world"`
-	Business string    `json:"business"`
-	Catalog  string    `json:"catalog"`
-	Refs     []string  `json:"refs"`
-	Lines    []up.Line `json:"lines"`
-	Bundle   string    `json:"bundle,omitempty"`
-	Version  int       `json:"version,omitempty"`
+	Private  *up.Secure `json:"private,omitempty"`
+	Site     string     `json:"site"`
+	World    string     `json:"world"`
+	Business string     `json:"business"`
+	Catalog  string     `json:"catalog"`
+	Refs     []string   `json:"refs"`
+	Lines    []up.Line  `json:"lines"`
+	Bundle   string     `json:"bundle,omitempty"`
+	Version  int        `json:"version,omitempty"`
 }
 type Target struct {
 	Ref     string `json:"ref"`
@@ -163,6 +164,9 @@ func checkPolicy(s Server, u User, p Payload, snap *snapshot) error {
 		if !s.Limits[l.Kind].valid() {
 			return conflict("未配置该项的全部额度")
 		}
+		if l.Kind == up.Save && (snap.Codes["metrics"] != up.OK || snap.Codes["players"] != up.OK || snap.Metrics.FPS == nil || *snap.Metrics.FPS <= 0 || snap.Metrics.Online == nil || snap.Count == nil || *snap.Count != *snap.Metrics.Online || snap.Disagree) {
+			return conflict("世界运行指标不完整，已阻止保存")
+		}
 		if !up.Official(l.Kind) {
 			if !s.Paired || !snap.PluginSupported || snap.Codes["roster"] != up.OK || snap.Count == nil {
 				return conflict("当前无法交叉验证两份玩家名单或站点未配对")
@@ -174,8 +178,19 @@ func checkPolicy(s Server, u User, p Payload, snap *snapshot) error {
 	}
 	return nil
 }
-func (a *App) targets(s Server, sn *snapshot, refs []string, kind string) ([]Target, error) {
-	if up.Official(kind) {
+func (a *App) targets(s Server, sn *snapshot, refs []string, line up.Line) ([]Target, error) {
+	kind := line.Kind
+	if kind == up.RCON {
+		private, err := a.readPrivate(s, line)
+		if err != nil || private.Job == nil {
+			return nil, bad("管理命令不可用")
+		}
+		return localTargets(s, sn, refs, *private.Job)
+	}
+	if up.Advanced(kind) && kind != up.Message && len(refs) > 1 {
+		return nil, bad("该操作一次限一个目标")
+	}
+	if up.ServerAction(kind) {
 		if len(refs) != 0 {
 			return nil, bad("该命令不能指定玩家")
 		}
@@ -241,7 +256,7 @@ func subject(l up.Line) string {
 		return l.File
 	case up.Egg:
 		return l.ID
-	case up.Item, up.Pal:
+	case up.Item, up.Pal, up.Relic, up.DeleteBase:
 		return l.ID
 	}
 	return l.Kind
@@ -321,7 +336,7 @@ func quotas(db queryer, s Server, actor string, p Payload, now int64) error {
 			t.item[item] += n
 			t.player[target.Ref] += n
 			switch {
-			case !up.Official(l.Kind) && t.player[target.Ref] > int64(lim.Player):
+			case target.Ref != "server" && t.player[target.Ref] > int64(lim.Player):
 				return conflict("角色日额度不足 · " + target.Name)
 			case t.user > int64(lim.Actor):
 				return conflict("操作人日额度不足 · " + l.Kind)
@@ -336,6 +351,10 @@ func quotas(db queryer, s Server, actor string, p Payload, now int64) error {
 }
 func digestPayload(p Payload) string {
 	p.Repeat = false
+	p.Lines = slices.Clone(p.Lines)
+	for i := range p.Lines {
+		p.Lines[i].Vault = ""
+	}
 	return digest(encode(p))
 }
 func (a *App) preview(q *request) (any, error) {
@@ -376,6 +395,9 @@ func (a *App) preview(q *request) (any, error) {
 	} else if err != sql.ErrNoRows {
 		return nil, err
 	}
+	if e := a.prepareExtra(q, s, &v); e != nil {
+		return nil, e
+	}
 	if v.Bundle != "" {
 		if len(v.Lines) > 0 {
 			return nil, bad("使用礼包时不能覆盖明细")
@@ -410,7 +432,10 @@ func (a *App) preview(q *request) (any, error) {
 	if e = checkPolicy(s, q.user, p, sn); e != nil {
 		return nil, e
 	}
-	p.Targets, e = a.targets(s, sn, v.Refs, p.Lines[0].Kind)
+	if e = a.validateContext(q.Context(), s, p.Lines[0]); e != nil {
+		return nil, e
+	}
+	p.Targets, e = a.targets(s, sn, v.Refs, p.Lines[0])
 	if e != nil {
 		return nil, e
 	}

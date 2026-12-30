@@ -57,6 +57,9 @@ export interface Servers {
   servers: Server[]
   limits: Server['limits']
   permissions: Record<string, string>
+  guardGame?: string
+  channels?: string[]
+  relics?: string[]
   details: Record<string, string>
   catalog: string
   gameVersion: string
@@ -124,6 +127,15 @@ export interface Catalog {
   recent: string[]
 }
 export interface Line {
+  pos?: {
+    x: number
+    y: number
+    z: number
+    uncapturable?: boolean
+    disableAI?: boolean
+    disableDamageMeter?: boolean
+    disableStatuses?: string[]
+  }
   kind: string
   id?: string
   amount: number
@@ -204,9 +216,18 @@ export interface Draft {
   version?: number
 }
 export type Pos = { x: number; y: number }
+export interface Row {
+  group: string
+  name: string
+  id?: string
+  count?: number
+  note?: string
+  attributes?: Record<string, string>
+}
 export interface Detail {
   data?: {
-    rows: { group: string; name: string; id?: string; count?: number; note?: string }[]
+    rows: Row[]
+    sections?: Record<string, Record<string, string> | null>
     values?: Record<string, number>
     position?: Pos
   }
@@ -224,7 +245,10 @@ export interface Guild {
     level: number
     member_count: number
     admin: { name: string }
-    camps: { map_pos: Pos; level: number }[]
+    camps: { id?: string; map_pos: Pos; level: number; state?: string; pals?: Row[]; buildings?: string }[]
+    items?: Record<string, string>
+    expeditions?: Record<string, string>
+    laboratory?: Record<string, string>
     members?: { player_name: string; status: string }[]
   }
 }
@@ -253,6 +277,8 @@ export type Page =
   | 'assets'
   | 'guilds'
   | 'operations'
+  | 'plugin'
+  | 'system'
   | 'servers'
   | 'users'
   | 'audit'
@@ -276,8 +302,38 @@ export const kinds: Record<string, string> = {
   kick: '踢出玩家',
   ban: '封禁账号',
   unban: '解除封禁',
+  relic: '遗物点',
+  learntech: '学习科技',
+  forgettech: '遗忘科技',
+  summonPal: '召唤帕鲁',
+  summonNPC: '召唤 NPC',
+  deletebase: '删除据点',
+  banip: '封禁 IP',
+  unbanip: '解除 IP 封禁',
+  message: '定向消息',
+  broadcast: '插件广播',
+  alert: '全服警报',
+  reload: '重载插件配置',
+  rcon: '受控 RCON',
+  config: '插件配置与日志',
 }
-export const rewards = ['item', 'pal', 'template', 'egg', 'exp', 'tech', 'ancient']
+export const rewards = ['item', 'pal', 'template', 'egg', 'exp', 'tech', 'ancient', 'relic']
+export const relicNames: Record<string, string> = {
+  CapturePower: '捕捉力',
+  HungerReduction: '饥饿减缓',
+  SwimSpeed: '游泳速度',
+  FoodDecayReduction: '食物腐败减缓',
+  JumpPower: '跳跃力',
+  GliderSpeed: '滑翔速度',
+  ClimbSpeed: '攀爬速度',
+  StatusAilmentResist: '异常状态抗性',
+  StaminaReduction: '耐力消耗降低',
+  SphereHoming: '帕鲁球追踪',
+  ExpBonus: '经验加成',
+  RainbowPassiveRate: '彩色被动出现率',
+  MoveSpeed: '移动速度',
+}
+export const danger = ['deletebase', 'forgettech', 'banip', 'unbanip', 'reload', 'config', 'rcon']
 export const states: Record<string, string> = {
   preview: '待确认',
   expired: '已过期',

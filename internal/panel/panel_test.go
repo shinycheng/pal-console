@@ -120,7 +120,7 @@ func (r *rig) preview(d Draft) Order {
 	return o
 }
 func confirmBody(o Order) obj {
-	return obj{"proof": proofTest, "site": o.Site, "world": o.World, "business": o.Business, "fingerprint": o.Fingerprint, "acknowledge": true}
+	return obj{"proof": proofTest, "site": o.Site, "world": o.World, "business": o.Business, "fingerprint": o.Fingerprint, "acknowledge": true, "confirmSite": o.Payload.SiteName}
 }
 func (r *rig) confirm(o Order, status int) {
 	r.t.Helper()

@@ -92,7 +92,8 @@ func privateFile(name string, content []byte) error {
 	}
 	return f.Sync()
 }
-func openStore(dir string) (s *store, err error) {
+func openStore(dir string) (*store, error) { return openStoreMode(dir, true) }
+func openStoreMode(dir string, recoverSession bool) (s *store, err error) {
 	dir, err = filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -121,6 +122,9 @@ func openStore(dir string) (s *store, err error) {
 	original, de := os.Lstat(path)
 	ki, ke := os.Lstat(keyFile)
 	newVolume := errors.Is(ke, os.ErrNotExist) && errors.Is(de, os.ErrNotExist)
+	if newVolume && !recoverSession {
+		return nil, errors.New("已有数据目录必需")
+	}
 	if newVolume {
 		if st, e := lock.Stat(); e != nil || st.Size() > 0 {
 			return nil, errors.New("已初始化的面板缺失完整账本，拒绝自动重置")
@@ -166,7 +170,7 @@ func openStore(dir string) (s *store, err error) {
 	}
 	holder.db.SetMaxOpenConns(1)
 	holder.db.SetMaxIdleConns(1)
-	if err = holder.migrate(newVolume); err != nil {
+	if err = holder.migrate(newVolume, recoverSession); err != nil {
 		return nil, err
 	}
 	if st, e := lock.Stat(); e != nil {
@@ -220,7 +224,7 @@ func (s *store) tx(fn func(*sql.Tx) error) (err error) {
 	}
 	return tx.Commit()
 }
-func (s *store) migrate(newVolume bool) error {
+func (s *store) migrate(newVolume, recoverSession bool) error {
 	var v int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
@@ -244,6 +248,9 @@ func (s *store) migrate(newVolume bool) error {
 		var check string
 		if err := tx.QueryRow("SELECT v FROM meta WHERE k='key_check'").Scan(&check); err != nil || !equal(magic, check) {
 			return errors.New("面板密钥与账本不匹配")
+		}
+		if !recoverSession {
+			return nil
 		}
 		if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS audit_time ON audit(at)"); err != nil {
 			return err

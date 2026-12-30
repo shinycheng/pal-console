@@ -56,6 +56,15 @@ func run() error {
 			}
 			fmt.Println(strings.TrimPrefix(string(res), "ok "))
 			return nil
+		case "enable-owner":
+			if len(os.Args) != 3 || os.Args[2] != "--confirm" {
+				return errors.New("use enable-owner --confirm with a provisioning record on stdin")
+			}
+			b, err := io.ReadAll(io.LimitReader(os.Stdin, 16384))
+			if err != nil {
+				return err
+			}
+			return panel.ConfigureOwner(cfg, b)
 		case "health":
 			listenHost, port, e := net.SplitHostPort(cfg.Listen)
 			if e != nil {

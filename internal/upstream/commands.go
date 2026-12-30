@@ -29,16 +29,21 @@ var progress = map[string]string{EXP: "EXP", Tech: "TechnologyPoints", Ancient: 
 
 func Official(k string) bool   { return k == Announce || k == Save }
 func Moderation(k string) bool { return k == Kick || k == Ban || k == Unban }
-func Reward(k string) bool     { return !Official(k) && !Moderation(k) && Permission[k] != "" }
+func Reward(k string) bool {
+	return !Official(k) && !Moderation(k) && !Advanced(k) && Permission[k] != ""
+}
 
 type Line struct {
-	Kind    string `json:"kind"`
-	ID      string `json:"id,omitempty"`
-	Amount  int    `json:"amount"`
-	Level   int    `json:"level,omitempty"`
-	Species string `json:"species,omitempty"`
-	File    string `json:"file,omitempty"`
-	Text    string `json:"text,omitempty"`
+	Pos     *Options `json:"pos,omitempty"`
+	Vault   string   `json:"vault,omitempty"`
+	SealID  string   `json:"sealId,omitempty"`
+	Kind    string   `json:"kind"`
+	ID      string   `json:"id,omitempty"`
+	Amount  int      `json:"amount"`
+	Level   int      `json:"level,omitempty"`
+	Species string   `json:"species,omitempty"`
+	File    string   `json:"file,omitempty"`
+	Text    string   `json:"text,omitempty"`
 }
 
 var safeFile = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.json$`)
@@ -62,6 +67,12 @@ func outcome(code Code) Result {
 func (c *Client) Execute(ctx context.Context, user string, l Line) Result {
 	if l.Amount < 1 {
 		return outcome(Invalid)
+	}
+	if l.Kind == Relic {
+		return c.GrantRelic(ctx, user, l)
+	}
+	if Advanced(l.Kind) {
+		return c.Advanced(ctx, user, l, Secure{})
 	}
 	if Official(l.Kind) {
 		body := map[string]string{}

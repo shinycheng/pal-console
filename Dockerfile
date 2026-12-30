@@ -18,7 +18,7 @@ RUN go test -timeout 2m ./... && go build -trimpath -buildvcs=false -ldflags="-s
 RUN mkdir -p /rootfs/data && chmod 0700 /rootfs/data && chown 10001:10001 /rootfs/data
 
 FROM scratch
-LABEL org.opencontainers.image.title="Pal Console" org.opencontainers.image.version="0.3.1-rc.2"
+LABEL org.opencontainers.image.title="Pal Console" org.opencontainers.image.version="0.4.0-rc.1"
 COPY --from=build /rootfs/ /
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/pal-console /pal-console

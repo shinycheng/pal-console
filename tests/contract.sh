@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 case "$(uname -s)" in Linux) ;; *) echo "Requires a local Linux Docker daemon and bridge" >&2; exit 2;; esac
-image=pal-console:0.3.1-rc.2
+image=pal-console:0.4.0-rc.1
 docker image inspect "$image" >/dev/null
 tmp=$(mktemp -d)
 label=pc-qa-$(basename "$tmp" | tr '.' '-')
@@ -29,7 +29,9 @@ else
  CGO_ENABLED=0 go build -trimpath -o "$tmp/fixture" ./tests/upstream-fixture
 fi
 chmod 0755 "$tmp/fixture"
-docker network create --internal --label "pc.test=$label" "$label" >/dev/null
+set -- --internal
+if [ -n "${PC_TEST_SUBNET:-}" ];then set -- "$@" --subnet "$PC_TEST_SUBNET";fi
+docker network create "$@" --label "pc.test=$label" "$label" >/dev/null
 docker run -d --name "$mock" --label "pc.test=$label" --network "$label" --network-alias pc-contract-server \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --entrypoint /fixture -v "$tmp/fixture:/fixture:ro" "$image" >/dev/null
@@ -44,5 +46,5 @@ for i in 1 2 3 4 5; do
 done
 docker exec "$panel" /pal-console claim | python3 -u tests/adapter_check.py "$target"
 total=$(docker logs "$mock" 2>&1 | grep -c '^One simulated write 200$')
-echo "Expected 12 upstream writes for 24 confirmations, observed $total"
-test "$total" = 12
+echo "Expected 24 upstream writes for 48 confirmations, observed $total"
+test "$total" = 24

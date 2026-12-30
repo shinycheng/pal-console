@@ -105,6 +105,10 @@ python3 create-pd-token.py items --dir "$TOKENS"
 
 [让配置生效](#reload)后，回到[网页设置真实发放权限](../README.md#grants)。如果还要踢出、封禁或解封，另建独立处置令牌，按需分配 `REST.Punishments.Kick`、`REST.Punishments.Ban` 和 `REST.Punishments.Unban`。
 
+## 运营与处置权限
+
+按[服主授权指南](host.md)创建独立的 `mod` 令牌，默认包括 19 项插件权限，共用 14 个面板操作选项。按需启用时可以先运行 `python3 create-pd-token.py mod --list` 查看清单。该令牌与读取、发放令牌分开。不要将它用于匿名访问。
+
 <a id="reload"></a>
 ## 让配置生效
 

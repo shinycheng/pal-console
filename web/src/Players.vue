@@ -4,6 +4,7 @@ import { Users, Search, PackageOpen, RefreshCw, ChevronRight } from '@lucide/vue
 import { type Player, type Detail, presence, stamp, tone } from './model'
 import { players, api, sitePath, playerHint, toGrant, canGrant, canRead, message, snap } from './api'
 import DialogBox from './DialogBox.vue'
+import Stats from './Stats.vue'
 const term = ref(''),
   state = ref('all'),
   selected = ref<Player>(),
@@ -147,13 +148,21 @@ function open(p: Player) {
               <b>{{ v }}</b>
             </template>
           </div>
-          <div v-for="(row, i) in detail.data.rows" :key="i" class="split-line">
-            <div class="grow wrap">
-              <b>{{ row.name }}</b>
-              <small>{{ row.id }} {{ row.note }}</small>
+          <Stats v-for="(group, key) in detail.data.sections" :key="key" :title="String(key)" :data="group" />
+          <div v-for="(row, i) in detail.data.rows" :key="i" class="detail-entry">
+            <div class="split-line">
+              <div class="grow wrap">
+                <b>{{ row.name }}</b>
+                <small>{{ row.id }} {{ row.note }}</small>
+              </div>
+              <span class="pill neutral">{{ row.group }}</span>
+              <b v-if="row.count">{{ tab === 'pals' ? 'Lv.' : '×' }} {{ row.count }}</b>
             </div>
-            <span class="pill neutral">{{ row.group }}</span>
-            <b v-if="row.count">{{ tab === 'pals' ? 'Lv.' : '×' }} {{ row.count }}</b>
+            <Stats
+              v-if="row.attributes"
+              :title="(row.name || '帕鲁') + ' · 属性和技能'"
+              :data="row.attributes"
+            />
           </div>
           <p v-if="detail.data.position?.x != null && detail.data.position?.y != null" class="text-sm muted">
             采集时地图坐标　{{ detail.data.position.x }}, {{ detail.data.position.y }}

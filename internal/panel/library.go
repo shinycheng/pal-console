@@ -170,10 +170,26 @@ func validateLine(db queryer, s Server, l up.Line) (int, error) {
 	if l.Amount < 1 || l.Amount > 100000000 {
 		return 0, bad("数量须为范围内正整数")
 	}
+	if up.Advanced(l.Kind) {
+		if !up.ValidAction(l) {
+			return 0, bad("请核对操作参数、目标和数量")
+		}
+		if l.Kind == up.Spawn && l.File != "" {
+			r, e := latest(db, s, "template", l.File)
+			if e != nil || !r.Enabled {
+				return 0, bad("召唤模板未批准")
+			}
+			return r.Version, nil
+		}
+		return 0, nil
+	}
+	if l.Pos != nil || l.Vault != "" || l.SealID != "" {
+		return 0, bad("奖励不能携带管理参数")
+	}
 	if l.Kind != up.Pal && l.Kind != up.Egg && l.Level != 0 || l.Kind != up.Egg && l.Species != "" || l.Kind != up.Template && l.Kind != up.Egg && l.File != "" {
 		return 0, bad("该类型不接受额外的等级、种类或文件")
 	}
-	if l.Kind != up.Pal && l.Kind != up.Item && l.Kind != up.Egg && l.ID != "" {
+	if l.Kind != up.Pal && l.Kind != up.Item && l.Kind != up.Egg && l.Kind != up.Relic && l.ID != "" {
 		return 0, bad("该类型不接受额外的 ID")
 	}
 	if l.Text != "" && (up.Reward(l.Kind) || l.Kind == up.Save || up.Clean(l.Text, 200) != l.Text) {
@@ -195,6 +211,10 @@ func validateLine(db queryer, s Server, l up.Line) (int, error) {
 	case up.Template:
 		if l.Amount != 1 || l.File == "" {
 			return 0, bad("请选择已批准模板")
+		}
+	case up.Relic:
+		if !has(up.Relics, l.ID) {
+			return 0, bad("未知的遗物类型")
 		}
 	case up.EXP, up.Tech, up.Ancient:
 	case up.Announce, up.Ban, up.Unban, up.Kick:

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { ShieldCheck } from '@lucide/vue'
-import { type Order, fmt, clock } from './model'
+import { type Order, fmt, clock, danger } from './model'
 import {
   lineName,
   lineNote,
@@ -23,6 +23,16 @@ import DialogBox from './DialogBox.vue'
 const props = defineProps<{ order: Order }>()
 const emit = defineEmits<{ close: [] }>()
 const ack = ref(false)
+const dangerous = computed(() => danger.includes(props.order.payload.mode))
+const typed = ref('')
+const needsText = computed(() =>
+  ['deletebase', 'forgettech', 'banip', 'config', 'rcon'].includes(props.order.payload.mode),
+)
+const acknowledged = computed(
+  () =>
+    ((!dangerous.value && !props.order.payload.repeat) || ack.value) &&
+    (!needsText.value || typed.value === props.order.payload.siteName),
+)
 const targetCount = computed(() => props.order.payload.targets.filter((t) => !t.skip).length)
 const invalid = computed(
   () =>
@@ -39,7 +49,7 @@ watch([invalid, () => auth.busy], ([changed, busy]) => {
 })
 function confirm() {
   const o = props.order
-  if (invalid.value) return
+  if (invalid.value || !acknowledged.value) return
   verify(
     o.payload.demo ? '确认演练操作' : '确认提交操作',
     o.payload.siteName +
@@ -57,6 +67,7 @@ function confirm() {
         world: o.world,
         fingerprint: o.fingerprint,
         acknowledge: ack.value,
+        confirmSite: typed.value,
         proof,
       })
       if (res.site !== activeID.value || res.world !== activeWorld.value) return
@@ -112,9 +123,16 @@ function confirm() {
           <small>每人 {{ fmt(l.amount) }}</small>
         </div>
       </div>
-      <label class="check callout warn" v-if="order.payload.repeat">
+      <label class="check callout warn" v-if="order.payload.repeat || dangerous">
         <input type="checkbox" v-model="ack" />
-        近 10 分钟有相同操作。我已复核历史，确认仍需提交。
+        <span>
+          <template v-if="order.payload.repeat">近 10 分钟有相同操作，已复核历史。</template>
+          {{ dangerous ? '我已核对目标和影响，理解操作可能无法撤销。' : '确认仍需提交。' }}
+        </span>
+      </label>
+      <label v-if="needsText">
+        输入站点名称确认「{{ order.payload.siteName }}」
+        <input autocomplete="off" v-model="typed" placeholder="请完整输入站点名称" />
       </label>
       <p v-if="order.expires <= tick" class="callout warn">预览已过期，请返回重新预览。</p>
       <p v-else-if="invalid" class="callout warn">站点或角色不再满足条件，请重新预览。</p>
@@ -129,7 +147,7 @@ function confirm() {
             invalid ||
             auth.open ||
             order.expires <= tick ||
-            (order.payload.repeat && !ack) ||
+            !acknowledged ||
             order.site !== activeID ||
             order.world !== activeWorld
           "

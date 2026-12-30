@@ -2,7 +2,7 @@
 # 导入已发布的 amd64 镜像，替换局域网地址、允许网段、数据目录和现有游戏网络名。
 services:
   pal-console:
-    image: pal-console:0.3.1-rc.2
+    image: pal-console:0.4.0-rc.1
     restart: unless-stopped
     stop_grace_period: 35s
     ports:

@@ -24,23 +24,28 @@ var names = []string{"栗子", "栗子", "山野旅人", "米露", "逐光者", 
 type character struct {
 	coins, exp, tech, ancient int
 	items                     map[string]int
+	relics                    map[string]int
+	techIDs                   map[string]bool
 	pals                      map[string]obj
 }
 type Server struct {
-	mu      sync.Mutex
-	faults  string
-	world   string
-	started int64
-	chars   []character
-	banned  map[string]int64
-	kicked  map[string]bool
-	calls   map[string]int
+	mu        sync.Mutex
+	faults    string
+	world     string
+	started   int64
+	chars     []character
+	banned    map[string]int64
+	kicked    map[string]bool
+	calls     map[string]int
+	localDocs map[string][]byte
+	addrBans  map[string]int64
+	removals  map[string]bool
 }
 
 func New() *Server {
 	s := &Server{world: BaseWorld, started: time.Now().Unix(), banned: map[string]int64{}, kicked: map[string]bool{}, calls: map[string]int{}}
 	for i := range names {
-		s.chars = append(s.chars, character{exp: 24500 + i*210, tech: 10 + i, ancient: 3, items: map[string]int{"Money": 250 + i*100, "Wood": 42, "PalSphere": 20}, pals: map[string]obj{"1": {"PalID": "SheepBall", "Level": 10, "Nickname": "雪球", "Passives": []string{"Legend"}}}})
+		s.chars = append(s.chars, character{exp: 24500 + i*210, tech: 10 + i, ancient: 3, relics: map[string]int{}, techIDs: map[string]bool{"PalSphere": true, "NewRecipe": true}, items: map[string]int{"Money": 250 + i*100, "Wood": 42, "PalSphere": 20}, pals: map[string]obj{"1": {"PalID": "SheepBall", "Level": 10, "Nickname": "雪球", "Gender": "Female", "Shiny": true, "HP": 1280, "SAN": 95, "IVs": obj{"HP": 82, "Attack": 79}, "ActiveSkills": []string{"AirCanon"}, "Passives": []string{"Legend"}}}})
 	}
 	return s
 }
@@ -192,12 +197,24 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 			for u, t := range s.banned {
 				entries = append(entries, obj{"UserId": u, "Active": true, "BannedBy": obj{"NameValue": "secret sample", "IP": "192.0.2.50", "Timestamp": obj{"UTC": t}}})
 			}
-			return ok(obj{"Banlist": obj{"UserEntries": entries, "IPEntries": []obj{}}})
+			ips := []obj{}
+			for ip, at := range s.addrBans {
+				ips = append(ips, obj{"IP": ip, "Active": true, "BannedBy": obj{"Type": "rest", "Reason": "测试", "Timestamp": obj{"UTC": at}}})
+			}
+			if r.URL.Query().Get("active") == "false" {
+				entries = []obj{}
+				ips = []obj{}
+			}
+			return ok(obj{"Banlist": obj{"UserEntries": entries, "IPEntries": ips}})
 		case "/v1/pdapi/guilds", "/v1/pdapi/guild/" + GuildID:
 			camps := []obj{}
 			for i := 0; i < 5; i++ {
 				x, y := (i*i*31)%283-171, 42*i-209
-				camps = append(camps, obj{"level": 15 + i, "map_pos": obj{"x": x, "y": y}, "world_pos": obj{"x": x*500 - 13000, "y": -y*400 + 8000}})
+				cid := fmt.Sprintf("10101010-1111-2222-3333-%012d", i+1)
+				if s.removals[cid] {
+					continue
+				}
+				camps = append(camps, obj{"id": cid, "state": "Active", "level": 15 + i, "map_pos": obj{"x": x, "y": y}, "world_pos": obj{"x": x*500 - 13000, "y": -y*400 + 8000}})
 			}
 			g := obj{"name": "风铃营地", "admin": obj{"name": "山野旅人"}, "Level": 20, "member_count": len(names), "camps": camps}
 			if strings.HasSuffix(path, "guilds") {
@@ -208,6 +225,9 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 				members = append(members, obj{"player_name": name, "status": s.pdPlayer(i)["Status"]})
 			}
 			g["members"] = members
+			g["items"] = obj{"current": 1, "max": 16, "0": obj{"item_id": "Money", "count": 200}}
+			g["laboratory"] = obj{"current_research": "Making", "work_amount": 49, "required_work_amount": 100, "percentage": 49}
+			g["expeditions"] = obj{"finished": 2, "missions": []string{"Mine"}}
 			return ok(obj{"Guild": g})
 		}
 	}
@@ -216,6 +236,20 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, io.ErrUnexpectedEOF
 		}
 		return ok(nil)
+	}
+	if r.Method == "POST" && !game && !strings.HasPrefix(path, "/v1/pdapi/give/") && !strings.HasPrefix(path, "/v1/pdapi/kick/") && !strings.HasPrefix(path, "/v1/pdapi/ban/") && !strings.HasPrefix(path, "/v1/pdapi/unban/") {
+		var data obj
+		if json.NewDecoder(r.Body).Decode(&data) != nil {
+			return bad(400, "INVALID_JSON")
+		}
+		ret, valid := s.manage(strings.TrimPrefix(path, "/v1/pdapi/"), data)
+		if !valid {
+			return bad(400, "INVALID_REQUEST")
+		}
+		if f == "lost" {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return ok(ret)
 	}
 	parts := strings.Split(path, "/")
 	if len(parts) < 5 {
@@ -248,16 +282,20 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 			for id, n := range c.items {
 				slots[fmt.Sprint(len(slots))] = obj{"ItemID": id, "Count": n}
 			}
-			return ok(obj{"Meta": meta, "Inventory": obj{"Items": obj{"UsedSlots": len(slots), "Available": true, "Slots": slots}}})
+			return ok(obj{"Meta": meta, "Inventory": obj{"Items": obj{"UsedSlots": len(slots), "MaxSlots": 42, "FreeSlots": 42 - len(slots), "Available": true, "Slots": slots}}})
 		case "pals":
 			meta["TeamCount"] = len(c.pals)
 			meta["PalboxCount"] = 0
-			return ok(obj{"Meta": meta, "Pals": obj{"Team": c.pals, "Palbox": obj{}}})
+			return ok(obj{"Meta": meta, "Pals": obj{"Team": c.pals, "Palbox": obj{}, "BaseCamps": []any{obj{"pals": obj{"dummy": obj{"PalID": "SheepBall", "Nickname": "搬运工", "Level": 12}}}}}})
 		case "techs":
-			meta["UnlockedCount"] = 2
-			return ok(obj{"Meta": meta, "Techs": obj{"Unlocked": []string{"PalSphere", "NewRecipe"}}})
+			ids := []string{}
+			for k := range c.techIDs {
+				ids = append(ids, k)
+			}
+			meta["UnlockedCount"] = len(ids)
+			return ok(obj{"Meta": meta, "Techs": obj{"Unlocked": ids}})
 		case "progression":
-			return ok(obj{"Meta": meta, "Progression": obj{"Player": obj{"level": 42 - i*3, "exp": c.exp, "unusedStatusPoints": 2}, "Currencies": obj{"technologyPoints": c.tech, "ancientTechnologyPoints": c.ancient}}})
+			return ok(obj{"Meta": meta, "Progression": obj{"Player": obj{"level": 42 - i*3, "exp": c.exp, "unusedStatusPoints": 2}, "Currencies": obj{"technologyPoints": c.tech, "ancientTechnologyPoints": c.ancient, "relics": c.relics}, "Bosses": obj{"totalBossDefeatCount": 2}, "Captures": obj{"palCaptureCounts": obj{"SheepBall": 4}}, "Activities": obj{"normalDungeonClearCount": 3}}})
 		}
 	}
 	if r.Method != "POST" {
@@ -275,6 +313,7 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 		PalTemplates                                   []string
 		PalEggs                                        []obj
 		EXP, TechnologyPoints, AncientTechnologyPoints int
+		Relics                                         map[string]int
 		IP                                             bool
 		Reason                                         string
 	}
@@ -326,6 +365,15 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 		c.exp += d.EXP
 		c.tech += d.TechnologyPoints
 		c.ancient += d.AncientTechnologyPoints
+		if len(d.Relics) > 0 {
+			for k, v := range d.Relics {
+				c.relics[k] += v
+			}
+			if f == "lost" {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return ok(obj{"Granted": obj{"Relics": d.Relics}})
+		}
 		granted = map[string]int{"EXP": d.EXP, "TechnologyPoints": d.TechnologyPoints, "AncientTechnologyPoints": d.AncientTechnologyPoints}
 	default:
 		return bad(404, "MISSING")

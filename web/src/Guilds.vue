@@ -4,6 +4,7 @@ import { RefreshCw, TentTree, ChevronRight, Users } from '@lucide/vue'
 import { api, sitePath, loading, work } from './api'
 import { type Guild, stamp } from './model'
 import DialogBox from './DialogBox.vue'
+import Stats from './Stats.vue'
 interface Pin {
   name: string
   x: number
@@ -141,14 +142,26 @@ onMounted(() => void work(load))
     <DialogBox v-if="selected" :title="selected.guild.name" @close="selected = undefined">
       <div class="stack">
         <h3>会长 · {{ selected.guild.admin.name }}</h3>
+        <Stats title="公会仓库" :data="selected.guild.items" />
+        <Stats title="远征任务" :data="selected.guild.expeditions" />
+        <Stats title="研究进度" :data="selected.guild.laboratory" />
         <div class="split-line" v-for="(m, i) in selected.guild.members" :key="i">
           <b>{{ m.player_name }}</b>
           <small>{{ m.status }}</small>
         </div>
-        <div class="split-line" v-for="(c, i) in selected.guild.camps" :key="i">
-          <span>据点 {{ i + 1 }} · Lv.{{ c.level }}</span>
-          <code>{{ c.map_pos?.x }}, {{ c.map_pos?.y }}</code>
-        </div>
+        <section v-for="(c, i) in selected.guild.camps" :key="i">
+          <div class="split-line">
+            <span>据点 {{ i + 1 }} · Lv.{{ c.level }} {{ c.state }}</span>
+            <code>{{ c.map_pos?.x }}, {{ c.map_pos?.y }}</code>
+          </div>
+          <small v-if="c.id" class="muted wrap">{{ c.id }}</small>
+          <small v-if="c.buildings" class="muted wrap">{{ c.buildings }}</small>
+          <div v-for="(worker, n) in c.pals" :key="n">
+            <b>{{ worker.name }} · Lv.{{ worker.count }}</b>
+            <small>{{ worker.note }}</small>
+            <Stats title="据点工作帕鲁" :data="worker.attributes" />
+          </div>
+        </section>
       </div>
     </DialogBox>
   </div>

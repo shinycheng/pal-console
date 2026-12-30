@@ -6,6 +6,8 @@ import {
   PackageOpen,
   ReceiptText,
   Settings2,
+  SlidersHorizontal,
+  HardDrive,
   KeyRound,
   ShieldCheck,
   Menu,
@@ -71,6 +73,8 @@ import Grants from './Grants.vue'
 import HistoryPage from './HistoryPage.vue'
 import Players from './Players.vue'
 import Operations from './Operations.vue'
+import PluginActions from './PluginActions.vue'
+import SystemPage from './SystemPage.vue'
 import Account from './Account.vue'
 import Assets from './Assets.vue'
 import Guilds from './Guilds.vue'
@@ -88,6 +92,8 @@ const pages = computed(() =>
       visible: canRead.value,
       group: access.value === 'operator' ? '运营' : '',
     },
+    { id: 'plugin', label: '插件操作', icon: SlidersHorizontal, visible: owner.value },
+    { id: 'system', label: '守护与配置', icon: HardDrive, visible: owner.value },
     { id: 'history', label: '操作记录', icon: ReceiptText, visible: access.value !== 'observer' },
     { id: 'servers', label: '连接与权限', icon: Settings2, visible: owner.value, group: '管理' },
     { id: 'users', label: '成员与令牌', icon: ShieldCheck, visible: owner.value },
@@ -107,6 +113,8 @@ const view = {
   history: HistoryPage,
   servers: Servers,
   operations: Operations,
+  plugin: PluginActions,
+  system: SystemPage,
   profile: Account,
   users: Account,
   audit: Account,

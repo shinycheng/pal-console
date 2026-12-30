@@ -16,6 +16,7 @@ func (a *App) confirm(q *request) (any, error) {
 		Proof                              proof
 		Business, Fingerprint, Site, World string
 		Acknowledge                        bool
+		ConfirmSite                        string
 	}
 	if e := q.read(&v); e != nil {
 		return nil, e
@@ -38,6 +39,12 @@ func (a *App) confirm(q *request) (any, error) {
 	}
 	if o.State != "preview" || o.Expires <= unix() || o.session != q.session.ID {
 		return nil, conflict("预览已过期或会话已变化")
+	}
+	if len(o.Payload.Lines) == 1 && up.Dangerous(o.Payload.Lines[0].Kind) && !v.Acknowledge {
+		return nil, conflict("请确认高风险操作及目标")
+	}
+	if slices.Contains([]string{up.DeleteBase, up.Forget, up.BanIP, up.Settings, up.RCON}, o.Payload.Mode) && v.ConfirmSite != o.Payload.SiteName {
+		return nil, conflict("请核对并输入完整的站点名称")
 	}
 	if o.Payload.Repeat && !v.Acknowledge {
 		return nil, conflict("最近已发放相同内容，请复核")
@@ -65,7 +72,10 @@ func (a *App) confirm(q *request) (any, error) {
 			refs = append(refs, target.Ref)
 		}
 	}
-	actual, e := a.targets(s, snap, refs, o.Payload.Lines[0].Kind)
+	if e = a.validateContext(q.Context(), s, o.Payload.Lines[0]); e != nil {
+		return nil, e
+	}
+	actual, e := a.targets(s, snap, refs, o.Payload.Lines[0])
 	if e != nil || encode(actual) != encode(o.Payload.Targets) {
 		_, _ = a.db.Exec("UPDATE orders SET state='expired' WHERE id=? AND state='preview'", o.ID)
 		return nil, conflict("名单、昵称或在线状态已改变，请重新预览实际数量")
@@ -129,7 +139,7 @@ func saveRecent(tx *sql.Tx, o Order) error {
 		_ = json.Unmarshal([]byte(raw), &recent)
 	}
 	for _, l := range o.Payload.Lines {
-		if l.ID == "" {
+		if l.ID == "" || !up.Reward(l.Kind) {
 			continue
 		}
 		k := l.Kind + "/" + l.ID
@@ -295,7 +305,10 @@ func (a *App) dispatch(site string) bool {
 	if ref != "server" {
 		refs = []string{ref}
 	}
-	targets, e := a.targets(s, sn, refs, line.Kind)
+	if e = a.validateContext(a.ctx, s, line); e != nil {
+		return a.stopOrder(o, "操作对象或授权已经变化")
+	}
+	targets, e := a.targets(s, sn, refs, line)
 	if e != nil || len(targets) != 1 || targets[0].Skip {
 		return a.complete(o, id, "queued", up.Result{State: "skipped", Reason: "目标离线或身份无法确认"})
 	}
@@ -345,7 +358,7 @@ func (a *App) dispatch(site string) bool {
 	if !a.healthy() {
 		return false
 	}
-	r := c.Execute(a.ctx, target.account, line)
+	r := a.executeLine(s, c, target.account, line)
 	if r.State == "ok" && up.Official(line.Kind) {
 		r.Reason = "原版接口已接受请求"
 	}
